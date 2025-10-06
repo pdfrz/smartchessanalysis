@@ -182,6 +182,7 @@ impl Default for MaterialColor {
 }
 
 #[derive(Default, Debug, Serialize)]
+#[allow(dead_code)] // This struct is for temporary data processing
 pub struct TempPlayer {
     id: usize,
     name: Option<String>,
@@ -669,6 +670,7 @@ pub struct QueryOptions<SortT> {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+#[allow(dead_code)] // This struct is for future game querying functionality
 pub struct GameQuery {
     pub options: Option<QueryOptions<GameSort>>,
     pub player1: Option<i32>,

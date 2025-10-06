@@ -8,11 +8,14 @@ mod db;
 mod error;
 mod fide;
 mod fs;
+mod game_analyzer;
 mod lexer;
 mod oauth;
 mod opening;
 mod pgn;
 mod puzzle;
+mod stockfish;
+mod uci_handler;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -125,6 +128,12 @@ fn main() {
             get_opening_from_fen,
             get_opening_from_name,
             get_players_game_info,
+            stockfish::ensure_stockfish_registered,
+            stockfish::verify_stockfish,
+            stockfish::get_stockfish_info,
+            game_analyzer::analyze_game_for_improvement,
+            game_analyzer::setup_auto_game_analysis,
+            game_analyzer::get_player_improvement_profile,
             get_engine_config,
             file_exists,
             get_file_metadata,
@@ -233,6 +242,22 @@ fn main() {
             app.handle()
                 .plugin(tauri_plugin_updater::Builder::new().build())?;
 
+            // Auto-register Stockfish if available
+            let app_handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                if let Err(e) = stockfish::ensure_stockfish_registered(app_handle).await {
+                    log::warn!("Failed to auto-register Stockfish: {}", e);
+                } else {
+                    log::info!("Stockfish auto-registration completed");
+                }
+            });
+
+            // Initialize opening database in background
+            tauri::async_runtime::spawn(async move {
+                log::info!("Starting background loading of opening database...");
+                opening::initialize_openings_database().await;
+            });
+
             log::info!("Finished rust initialization");
 
             Ok(())
@@ -258,3 +283,4 @@ fn memory_size() -> u32 {
     let total_bytes = sysinfo::System::new_all().total_memory();
     (total_bytes / 1024 / 1024) as u32
 }
+mod test_fix;

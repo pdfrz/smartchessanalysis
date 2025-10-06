@@ -9,6 +9,7 @@ import ImportModal from "./ImportModal";
 import { IconChess, IconFileImport, IconPuzzle } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import Chessboard from "../icons/Chessboard";
+import { isBrowser } from "@/utils/environment";
 
 export default function NewTabHome({ id }: { id: string }) {
   const { t } = useTranslation();
@@ -76,6 +77,17 @@ export default function NewTabHome({ id }: { id: string }) {
   return (
     <>
       <ImportModal openModal={openModal} setOpenModal={setOpenModal} />
+      {isBrowser && (
+        <Card shadow="sm" p="lg" radius="md" withBorder mb="md" bg="blue.1">
+          <Stack align="center">
+            <Text fw={500} c="blue">🌐 Browser Mode Active</Text>
+            <Text size="sm" c="dimmed" style={{ textAlign: "center" }}>
+              You're using En Croissant in your browser! Some features like Stockfish analysis 
+              are limited. For full functionality, download the desktop app.
+            </Text>
+          </Stack>
+        </Card>
+      )}
       <SimpleGrid cols={{ base: 1, sm: 2, lg: 4 }}>
         {cards.map((card) => (
           <Card shadow="sm" p="lg" radius="md" withBorder key={card.title}>
@@ -86,6 +98,11 @@ export default function NewTabHome({ id }: { id: string }) {
                 <Text fw={500}>{card.title}</Text>
                 <Text size="sm" c="dimmed">
                   {card.description}
+                  {isBrowser && card.title.includes("Analysis") && (
+                    <Text size="xs" c="orange" mt={4}>
+                      (Limited analysis in browser)
+                    </Text>
+                  )}
                 </Text>
               </Box>
 

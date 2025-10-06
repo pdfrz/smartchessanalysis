@@ -32,6 +32,7 @@ import { useHotkeys } from "react-hotkeys-hook";
 import { useTranslation } from "react-i18next";
 import useSWRImmutable from "swr/immutable";
 import { match } from "ts-pattern";
+import { isTauri, isBrowser } from "@/utils/environment";
 
 type MenuGroup = {
   label: string;
@@ -46,6 +47,11 @@ type MenuAction = {
 };
 
 async function createMenu(menuActions: MenuGroup[]) {
+  // Skip menu creation in browser mode
+  if (isBrowser) {
+    return null;
+  }
+  
   const items = await Promise.all(
     menuActions.map(async (group) => {
       const submenuItems = await Promise.all(
@@ -95,13 +101,36 @@ function RootLayout() {
   const { t } = useTranslation();
 
   const openNewFile = useCallback(async () => {
-    const selected = await open({
-      multiple: false,
-      filters: [{ name: "PGN file", extensions: ["pgn"] }],
-    });
-    if (typeof selected === "string") {
-      navigate({ to: "/" });
-      openFile(selected, setTabs, setActiveTab);
+    if (isTauri) {
+      const selected = await open({
+        multiple: false,
+        filters: [{ name: "PGN file", extensions: ["pgn"] }],
+      });
+      if (typeof selected === "string") {
+        navigate({ to: "/" });
+        openFile(selected, setTabs, setActiveTab);
+      }
+    } else {
+      // Browser fallback - create file input
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.accept = '.pgn';
+      input.onchange = (e) => {
+        const file = (e.target as HTMLInputElement).files?.[0];
+        if (file) {
+          const reader = new FileReader();
+          reader.onload = (e) => {
+            const content = e.target?.result as string;
+            navigate({ to: "/" });
+            // Create a mock file path for browser
+            const mockPath = `browser://${file.name}`;
+            console.log('File loaded in browser mode:', file.name);
+            createNewTab();
+          };
+          reader.readAsText(file);
+        }
+      };
+      input.click();
     }
   }, [navigate, setActiveTab, setTabs]);
 
@@ -115,17 +144,21 @@ function RootLayout() {
   }, [navigate, setActiveTab, setTabs, t]);
 
   const checkForUpdates = useCallback(async () => {
-    const update = await check();
-    if (update) {
-      const yes = await ask("Do you want to install them now?", {
-        title: "New version available",
-      });
-      if (yes) {
-        await update.downloadAndInstall();
-        await relaunch();
+    if (isTauri) {
+      const update = await check();
+      if (update) {
+        const yes = await ask("Do you want to install them now?", {
+          title: "New version available",
+        });
+        if (yes) {
+          await update.downloadAndInstall();
+          await relaunch();
+        }
+      } else {
+        await message("No updates available");
       }
     } else {
-      await message("No updates available");
+      alert("Updates are not available in browser mode. Please download the latest version from the website.");
     }
   }, []);
 
@@ -227,7 +260,7 @@ function RootLayout() {
   );
 
   useEffect(() => {
-    if (!menu) return;
+    if (!menu || isBrowser) return;
     if (isNative) {
       menu.setAsAppMenu();
       getCurrentWindow().setDecorations(true);

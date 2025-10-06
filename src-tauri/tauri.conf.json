@@ -33,7 +33,9 @@
       "providerShortName": null,
       "signingIdentity": "-"
     },
-    "resources": [],
+    "resources": [
+      "engines/stockfish.exe"
+    ],
     "targets": "all",
     "createUpdaterArtifacts": "v1Compatible"
   },

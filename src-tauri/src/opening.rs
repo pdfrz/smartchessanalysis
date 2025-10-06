@@ -1,15 +1,17 @@
 use log::info;
-use serde::{ser::SerializeStruct, Deserialize, Serialize};
+use serde::{Deserialize, Serialize};
 use shakmaty::{fen::Fen, san::San, Chess, EnPassantMode, Position, Setup};
 
-use lazy_static::lazy_static;
-use specta::{specta, Type};
+use specta::Type;
 use strsim::{jaro_winkler, sorensen_dice};
+use std::sync::Arc;
+use tokio::sync::OnceCell;
 
 use crate::error::Error;
 
 #[derive(Debug, Clone)]
 struct Opening {
+    #[allow(dead_code)] // ECO codes are useful for future chess opening classification
     eco: String,
     name: String,
     setup: Setup,
@@ -29,15 +31,13 @@ struct OpeningRecord {
     pgn: String,
 }
 
-const TSV_DATA: [&[u8]; 5] = [
-    include_bytes!("../data/a.tsv"),
-    include_bytes!("../data/b.tsv"),
-    include_bytes!("../data/c.tsv"),
-    include_bytes!("../data/d.tsv"),
-    include_bytes!("../data/e.tsv"),
+const TSV_DATA: [&[u8]; 3] = [
+    include_bytes!("../data/openings_flank.tsv"),
+    include_bytes!("../data/openings_open.tsv"),
+    include_bytes!("../data/openings_closed.tsv"),
 ];
 
-const FISCHER_RANDOM_DATA: &[u8] = include_bytes!("../data/frc.tsv");
+const FISCHER_RANDOM_DATA: &[u8] = include_bytes!("../data/openings_frc.tsv");
 
 #[derive(Deserialize)]
 struct FischerRandomRecord {
@@ -47,34 +47,49 @@ struct FischerRandomRecord {
 
 #[tauri::command]
 #[specta::specta]
-pub fn get_opening_from_fen(fen: &str) -> Result<String, Error> {
+pub async fn get_opening_from_fen(fen: &str) -> Result<String, Error> {
     let fen: Fen = fen.parse()?;
-    get_opening_from_setup(fen.into_setup())
+    get_opening_from_setup_async(fen.into_setup()).await
 }
 
 #[tauri::command]
 #[specta::specta]
-pub fn get_opening_from_name(name: &str) -> Result<String, Error> {
-    OPENINGS
+pub async fn get_opening_from_name(name: &str) -> Result<String, Error> {
+    let openings = get_openings().await;
+    openings
         .iter()
         .find(|o| o.name == name)
         .map(|o| o.pgn.clone().expect("opening without pgn"))
         .ok_or_else(|| Error::NoOpeningFound)
 }
 
-pub fn get_opening_from_setup(setup: Setup) -> Result<String, Error> {
-    OPENINGS
+pub async fn get_opening_from_setup_async(setup: Setup) -> Result<String, Error> {
+    let openings = get_openings().await;
+    openings
         .iter()
         .find(|o| o.setup == setup)
         .map(|o| o.name.clone())
         .ok_or_else(|| Error::NoOpeningFound)
 }
 
+// Keep synchronous version for backward compatibility (will return error if not initialized)
+pub fn get_opening_from_setup(setup: Setup) -> Result<String, Error> {
+    match OPENINGS.get() {
+        Some(openings) => openings
+            .iter()
+            .find(|o| o.setup == setup)
+            .map(|o| o.name.clone())
+            .ok_or_else(|| Error::NoOpeningFound),
+        None => Err(Error::NoOpeningFound), // Openings not loaded yet
+    }
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn search_opening_name(query: String) -> Result<Vec<OutOpening>, Error> {
+    let openings = get_openings().await;
     let lower_query = query.to_lowercase();
-    let scores = OPENINGS
+    let scores = openings
         .iter()
         .map(|opening| {
             let lower_name = opening.name.to_lowercase();
@@ -103,59 +118,105 @@ pub async fn search_opening_name(query: String) -> Result<Vec<OutOpening>, Error
     Ok(best_matches_names)
 }
 
-lazy_static! {
-    static ref OPENINGS: Vec<Opening> = {
-        info!("Initializing openings table...");
+static OPENINGS: OnceCell<Arc<Vec<Opening>>> = OnceCell::const_new();
 
-        let mut positions = vec![
-            Opening {
-                eco: "Extra".to_string(),
-                name: "Starting Position".to_string(),
-                setup: Setup::default(),
-                pgn: None,
-            },
-            Opening {
-                eco: "Extra".to_string(),
-                name: "Empty Board".to_string(),
-                setup: Setup::empty(),
-                pgn: None,
-            },
-        ];
+async fn initialize_openings() -> Arc<Vec<Opening>> {
+    info!("Starting async initialization of openings table...");
 
-        for tsv in TSV_DATA {
-            let mut rdr = csv::ReaderBuilder::new().delimiter(b'\t').from_reader(tsv);
-            for result in rdr.deserialize() {
-                let record: OpeningRecord = result.expect("Failed to deserialize opening");
-                let mut pos = Chess::default();
-                for token in record.pgn.split_whitespace() {
-                    if let Ok(san) = token.parse::<San>() {
-                        pos.play_unchecked(&san.to_move(&pos).expect("legal move"));
-                    }
+    let mut positions = vec![
+        Opening {
+            eco: "Extra".to_string(),
+            name: "Starting Position".to_string(),
+            setup: Setup::default(),
+            pgn: None,
+        },
+        Opening {
+            eco: "Extra".to_string(),
+            name: "Empty Board".to_string(),
+            setup: Setup::empty(),
+            pgn: None,
+        },
+    ];
+
+    // Process TSV files asynchronously with yield points
+    for (i, tsv) in TSV_DATA.iter().enumerate() {
+        info!("Loading opening database {}/{}...", i + 1, TSV_DATA.len());
+
+        let mut rdr = csv::ReaderBuilder::new().delimiter(b'\t').from_reader(*tsv);
+        let mut count = 0;
+
+        for result in rdr.deserialize() {
+            let record: OpeningRecord = result.expect("Failed to deserialize opening");
+            let mut pos = Chess::default();
+
+            for token in record.pgn.split_whitespace() {
+                if let Ok(san) = token.parse::<San>() {
+                    pos.play_unchecked(&san.to_move(&pos).expect("legal move"));
                 }
-                positions.push(Opening {
-                    eco: record.eco,
-                    name: record.name,
-                    setup: pos.into_setup(EnPassantMode::Legal),
-                    pgn: Some(record.pgn),
-                });
+            }
+
+            positions.push(Opening {
+                eco: record.eco,
+                name: record.name,
+                setup: pos.into_setup(EnPassantMode::Legal),
+                pgn: Some(record.pgn),
+            });
+
+            count += 1;
+
+            // Yield to the async runtime every 50 openings to prevent blocking
+            if count % 50 == 0 {
+                tokio::task::yield_now().await;
             }
         }
-        let mut rdr = csv::ReaderBuilder::new()
-            .delimiter(b'\t')
-            .from_reader(FISCHER_RANDOM_DATA);
-        for result in rdr.deserialize() {
-            let record: FischerRandomRecord = result.expect("Failed to deserialize opening");
-            let fen: Fen = record.fen.parse().expect("Failed to parse fen");
-            positions.push(Opening {
-                eco: "FRC".to_string(),
-                name: record.name,
-                setup: fen.into_setup(),
-                pgn: None,
-            });
+
+        info!("Loaded {} openings from database {}", count, i + 1);
+    }
+
+    // Process Fischer Random Chess positions
+    info!("Loading Fischer Random positions...");
+    let mut rdr = csv::ReaderBuilder::new()
+        .delimiter(b'\t')
+        .from_reader(FISCHER_RANDOM_DATA);
+
+    let mut frc_count = 0;
+    for result in rdr.deserialize() {
+        let record: FischerRandomRecord = result.expect("Failed to deserialize opening");
+        let fen: Fen = record.fen.parse().expect("Failed to parse fen");
+        positions.push(Opening {
+            eco: "FRC".to_string(),
+            name: record.name,
+            setup: fen.into_setup(),
+            pgn: None,
+        });
+
+        frc_count += 1;
+        if frc_count % 50 == 0 {
+            tokio::task::yield_now().await;
         }
-        positions
-    };
+    }
+
+    info!("Opening database initialized: {} total positions", positions.len());
+    Arc::new(positions)
 }
+
+async fn get_openings() -> Arc<Vec<Opening>> {
+    OPENINGS.get_or_init(|| initialize_openings()).await.clone()
+}
+
+/// Initialize openings database in background - call this at app startup
+pub async fn initialize_openings_database() {
+    tokio::spawn(async {
+        let _openings = get_openings().await;
+        info!("Opening database ready for use");
+    });
+}
+
+/// Ensure openings database is loaded and ready for use
+pub async fn ensure_openings_ready() {
+    let _openings = get_openings().await;
+}
+
 
 #[cfg(test)]
 mod tests {

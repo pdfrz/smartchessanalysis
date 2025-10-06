@@ -25,6 +25,8 @@ import "react-mosaic-component/react-mosaic-component.css";
 import "@/styles/react-mosaic.css";
 import { atomWithStorage } from "jotai/utils";
 import * as classes from "./BoardsPage.css";
+import { isBrowser } from "@/utils/environment";
+import { showBrowserModeNotification } from "@/utils/browserChessEngine";
 
 export default function BoardsPage() {
   const { t } = useTranslation();
@@ -40,6 +42,14 @@ export default function BoardsPage() {
         setTabs,
         setActiveTab,
       });
+    }
+    
+    // Show browser mode notification
+    if (isBrowser) {
+      const timer = setTimeout(() => {
+        showBrowserModeNotification();
+      }, 1000);
+      return () => clearTimeout(timer);
     }
   }, [tabs, setActiveTab, setTabs]);
 

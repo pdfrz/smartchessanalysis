@@ -67,6 +67,7 @@ pub enum Error {
     NoMovesFound,
 
     #[error("Lower or upper bound")]
+    #[allow(dead_code)] // Reserved for future engine bounds functionality
     LowerOrUpperBound,
 
     #[error("Search stopped")]

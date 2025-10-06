@@ -9,9 +9,7 @@ import {
 } from "@mantine/core";
 import { Notifications } from "@mantine/notifications";
 import { RouterProvider, createRouter } from "@tanstack/react-router";
-import { getCurrentWindow } from "@tauri-apps/api/window";
-import { getMatches } from "@tauri-apps/plugin-cli";
-import { attachConsole, info } from "@tauri-apps/plugin-log";
+// Import environment detection
 import { getDefaultStore, useAtom, useAtomValue } from "jotai";
 import { ContextMenuProvider } from "mantine-contextmenu";
 import { useEffect } from "react";
@@ -41,15 +39,14 @@ import "mantine-datatable/styles.css";
 
 import "@/styles/global.css";
 
-import { commands } from "./bindings";
 import { openFile } from "./utils/files";
+import { isTauri, isBrowser } from "./utils/environment";
 
 const colorSchemeManager = localStorageColorSchemeManager({
   key: "mantine-color-scheme",
 });
 
 import ErrorComponent from "@/components/ErrorComponent";
-import { documentDir, resolve } from "@tauri-apps/api/path";
 import { routeTree } from "./routeTree.gen";
 
 export type Dirs = {
@@ -62,9 +59,23 @@ const router = createRouter({
   context: {
     loadDirs: async () => {
       const store = getDefaultStore();
-      const doc =
-        store.get(storedDocumentDirAtom) ||
-        (await resolve(await documentDir(), "EnCroissant"));
+      let doc = store.get(storedDocumentDirAtom);
+      
+      if (!doc) {
+        if (isTauri) {
+          try {
+            const { resolve, documentDir } = await import("@tauri-apps/api/path");
+            doc = await resolve(await documentDir(), "EnCroissant");
+          } catch (error) {
+            console.warn("Failed to get document directory:", error);
+            doc = "/documents/EnCroissant";
+          }
+        } else {
+          // Browser fallback
+          doc = "/browser/documents/EnCroissant";
+        }
+      }
+      
       const dirs: Dirs = { documentDir: doc };
       return dirs;
     },
@@ -85,24 +96,42 @@ export default function App() {
 
   useEffect(() => {
     (async () => {
-      await commands.closeSplashscreen();
-      const detach = await attachConsole();
-      info("React app started successfully");
+      try {
+        if (isTauri) {
+          // Only run Tauri-specific code in desktop environment
+          const { commands } = await import("./bindings");
+          const { attachConsole, info } = await import("@tauri-apps/plugin-log");
+          const { getMatches } = await import("@tauri-apps/plugin-cli");
+          
+          const result = await commands.closeSplashscreen();
+          if (result.status === "error") {
+            console.warn("Failed to close splashscreen:", result.error);
+          }
+          
+          const detach = await attachConsole();
+          info("React app started successfully");
 
-      const matches = await getMatches();
-      if (matches.args.file.occurrences > 0) {
-        info(`Opening file from command line: ${matches.args.file.value}`);
-        if (typeof matches.args.file.value === "string") {
-          const file = matches.args.file.value;
-          openFile(file, setTabs, setActiveTab);
+          const matches = await getMatches();
+          if (matches.args.file.occurrences > 0) {
+            info(`Opening file from command line: ${matches.args.file.value}`);
+            if (typeof matches.args.file.value === "string") {
+              const file = matches.args.file.value;
+              openFile(file, setTabs, setActiveTab);
+            }
+          }
+
+          return () => {
+            detach();
+          };
+        } else {
+          // Browser environment - just log and continue
+          console.log("En Croissant started in browser mode");
         }
+      } catch (error) {
+        console.warn("Tauri initialization failed, running in browser mode:", error);
       }
-
-      return () => {
-        detach();
-      };
     })();
-  }, []);
+  }, [setTabs, setActiveTab]);
 
   const fontSize = useAtomValue(fontSizeAtom);
   const spellCheck = useAtomValue(spellCheckAtom);

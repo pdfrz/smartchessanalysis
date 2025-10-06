@@ -118,6 +118,7 @@ export const en_US = {
     "SideBar.Files": "Files",
     "SideBar.Databases": "Databases",
     "SideBar.Engines": "Engines",
+    "SideBar.Analysis": "Analysis",
     "SideBar.Settings": "Settings",
 
     "Tab.NewTab": "New Tab",

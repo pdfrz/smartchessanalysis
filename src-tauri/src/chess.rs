@@ -218,6 +218,7 @@ impl EngineProcess {
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[allow(dead_code)] // This struct is for future caching functionality
 pub struct AnalysisCacheKey {
     pub tab: String,
     pub fen: String,

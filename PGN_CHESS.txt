@@ -1,0 +1,68 @@
+ANnotations : 
+
+[Event "Live Chess"]
+[Site "Chess.com"]
+[Date "2025.09.23"]
+[Round "-"]
+[White "capybaras_vacation"]
+[Black "snoalol7"]
+[Result "0-1"]
+[CurrentPosition "r5k1/5ppp/p3p3/1p1p4/8/4P1PB/Pr3P1P/5RK1 w - - 0 26"]
+[Timezone "UTC"]
+[ECO "D10"]
+[ECOUrl "https://www.chess.com/openings/Slav-Defense-Exchange-Variation-3...cxd5-4.Nc3-Nf6-5.Bf4"]
+[UTCDate "2025.09.23"]
+[UTCTime "15:27:32"]
+[WhiteElo "1559"]
+[BlackElo "1597"]
+[TimeControl "600"]
+[Termination "snoalol7 won by resignation"]
+[StartTime "15:27:32"]
+[EndDate "2025.09.23"]
+[EndTime "15:34:01"]
+[Link "https://www.chess.com/analysis/game/live/143469103868/analysis?move=49"]
+[WhiteUrl "https://images.chesscomfiles.com/uploads/v1/user/476618922.43670a8d.50x50o.37c06fcfdd1b.jpg"]
+[WhiteCountry "52"]
+[WhiteTitle ""]
+[BlackUrl "https://images.chesscomfiles.com/uploads/v1/user/167564833.c67fbf2a.50x50o.a272bacb088e.jpg"]
+[BlackCountry "104"]
+[BlackTitle ""]
+
+1. d4 {[%clk 0:09:59.9]} 1... d5 {[%clk 0:09:55.1]} 2. c4 {[%clk 0:09:58.8]}
+2... c6 {[%clk 0:09:53.9]} 3. Nc3 {[%clk 0:09:56]} 3... Nf6 {[%clk 0:09:52.8]}
+4. cxd5 {[%clk 0:09:54.3]} 4... cxd5 {[%clk 0:09:51.6]} 5. Bf4 {[%clk
+0:09:52.7]} 5... Bf5 {[%clk 0:09:47.3]} 6. Nf3 {[%clk 0:09:51.4]} 6... e6 {[%clk
+0:09:41.5]} 7. e3 {[%clk 0:09:49.8]} 7... Nc6 {[%clk 0:09:40.6]} 8. Be2 {[%clk
+0:09:43.7]} 8... Bd6 {[%clk 0:09:33.7]} 9. Ne5 {[%clk 0:09:40.8]} 9... Qc7 $2
+{[%clk 0:09:23.8][%c_effect
+c7;square;c7;type;Mistake;size;100%25;animated;false;persistent;true]} 10. O-O
+{[%clk 0:09:35.4]} 10... Nxe5 $4 {[%clk 0:09:08.4][%c_effect
+e5;square;e5;type;Blunder;size;100%25;animated;false;persistent;true]} 11. dxe5
+$9 {[%clk 0:09:34.4][%c_effect
+e5;square;e5;type;Miss;size;100%25;animated;false;persistent;true]} 11... Bxe5
+{[%clk 0:09:08.3]} 12. Bxe5 $6 {[%clk 0:09:31.8][%c_effect
+e5;square;e5;type;Inaccuracy;size;100%25;animated;false;persistent;true]} 12...
+Qxe5 {[%clk 0:09:07.5]} 13. Qa4+ {[%clk 0:09:28.6]} 13... Nd7 $2 {[%clk
+0:08:38.1][%c_effect d7;square;d7;type;Mistake;persistent;true]} 14. Rac1 $6
+{[%clk 0:09:16.9][%c_effect c1;square;c1;type;Inaccuracy;persistent;true]} 14...
+a6 {[%clk 0:07:21.9]} 15. Nb5 $2 {[%clk 0:09:07.9][%c_effect
+b5;square;b5;type;Mistake;size;100%25;animated;false;persistent;true]} 15... O-O
+{[%clk 0:07:10.2]} 16. Nd4 {[%clk 0:09:00.8]} 16... Rfd8 {[%clk 0:07:06.1]} 17.
+Nxf5 {[%clk 0:08:58.2]} 17... Qxf5 {[%clk 0:07:00.9]} 18. Rc7 {[%clk 0:08:51.7]}
+18... b5 {[%clk 0:06:55.5]} 19. Qb4 {[%clk 0:08:35.6]} 19... Nf6 {[%clk
+0:06:53.1]} 20. Qe7 {[%clk 0:08:19.5]} 20... Ne4 {[%clk 0:06:28]} 21. Bd3 {[%clk
+0:07:59.9]} 21... Re8 {[%clk 0:06:02.6]} 22. Bxe4 $4 {[%clk 0:07:54.8][%c_effect
+e4;square;e4;type;Blunder;size;100%25;animated;false;persistent;true]} 22...
+Rxe7 $1 {[%clk 0:05:59.1][%c_effect
+e7;square;e7;type;GreatFind;size;100%25;animated;true;persistent;true]} 23. Bxf5
+{[%clk 0:07:53.5]} 23... Rxc7 {[%clk 0:05:57.7]} 24. Bh3 {[%clk 0:07:46.6]}
+24... Rc2 {[%clk 0:05:52.6]} 25. g3 {[%clk 0:07:45.4]} 25... Rxb2 {[%clk
+0:05:49.7][%c_effect
+g8;square;g8;type;Winner;animated;true,g1;square;g1;type;ResignWhite;animated;true]}
+0-1
+
+computer analyze : 
+
+[FEN "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"]
+
+1. d4 d5 2. c4 c6 3. Nc3 Nf6 4. cxd5 cxd5 5. Bf4 Bf5 6. Nf3 e6 7. e3 Nc6 8. Be2 Bd6 9. Ne5 Qc7 10. O-O Nxe5 11. dxe5 Bxe5 12. Bxe5 Qxe5 13. Qa4+ Nd7 14. Rac1 a6 15. Nb5 O-O 16. Nd4 Rfd8 17. Nxf5 Qxf5 18. Rc7 b5 19. Qb4 Nf6 20. Qe7 Ne4 21. Bd3 Re8 22. Bxe4 Rxe7 23. Bxf5 Rxc7 24. Bh3 Rc2 25. g3 Rxb2 0-1

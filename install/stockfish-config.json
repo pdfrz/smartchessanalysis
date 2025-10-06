@@ -1,0 +1,57 @@
+{
+  "type": "local",
+  "name": "Stockfish 16",
+  "version": "16.0",
+  "path": "",
+  "image": null,
+  "elo": 3500,
+  "downloadSize": null,
+  "downloadLink": null,
+  "loaded": true,
+  "enabled": true,
+  "go": {
+    "t": "Infinite"
+  },
+  "settings": [
+    {
+      "name": "Hash",
+      "value": 256
+    },
+    {
+      "name": "Threads",
+      "value": 4
+    },
+    {
+      "name": "MultiPV",
+      "value": 1
+    },
+    {
+      "name": "UCI_AnalyseMode",
+      "value": true
+    },
+    {
+      "name": "UCI_Chess960",
+      "value": false
+    },
+    {
+      "name": "Contempt",
+      "value": 0
+    },
+    {
+      "name": "Use NNUE",
+      "value": true
+    },
+    {
+      "name": "UCI_ShowWDL",
+      "value": false
+    },
+    {
+      "name": "UCI_LimitStrength",
+      "value": false
+    },
+    {
+      "name": "Skill Level",
+      "value": 20
+    }
+  ]
+}

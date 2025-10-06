@@ -112,6 +112,72 @@ async getPlayersGameInfo(file: string, id: number) : Promise<Result<PlayerGameIn
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * Ensures Stockfish is registered in the engines.json file
+ */
+async ensureStockfishRegistered() : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("ensure_stockfish_registered") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Verifies that Stockfish is working correctly
+ */
+async verifyStockfish() : Promise<Result<boolean, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("verify_stockfish") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Gets information about the Stockfish installation
+ */
+async getStockfishInfo() : Promise<Result<StockfishInfo, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_stockfish_info") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Analyzes a single game and provides detailed feedback
+ */
+async analyzeGameForImprovement(pgn: string, playerName: string, depth: number | null) : Promise<Result<GameAnalysis, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("analyze_game_for_improvement", { pgn, playerName, depth }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Auto-reloads and analyzes games from a directory
+ */
+async setupAutoGameAnalysis(watchDirectory: string, playerName: string, analysisSettings: AnalysisSettings) : Promise<Result<string, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("setup_auto_game_analysis", { watchDirectory, playerName, analysisSettings }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Gets the player's improvement profile and trends
+ */
+async getPlayerImprovementProfile(playerName: string) : Promise<Result<PlayerProfile, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_player_improvement_profile", { playerName }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async getEngineConfig(path: string) : Promise<Result<EngineConfig, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("get_engine_config", { path }) };
@@ -374,11 +440,13 @@ reportProgress: "report-progress"
 /** user-defined types **/
 
 export type AnalysisOptions = { fen: string; moves: string[]; annotateNovelties: boolean; referenceDb: string | null; reversed: boolean }
+export type AnalysisSettings = { depth: number; analyze_all_moves: boolean; focus_on_mistakes: boolean; generate_report: boolean; save_to_database: boolean }
 export type BestMoves = { nodes: number; depth: number; score: Score; uciMoves: string[]; sanMoves: string[]; multipv: number; nps: number }
 export type BestMovesPayload = { bestLines: BestMoves[]; engine: string; tab: string; fen: string; moves: string[]; progress: number }
 export type DatabaseInfo = { title: string; description: string; player_count: number; event_count: number; game_count: number; storage_size: number; filename: string; indexed: boolean }
 export type DatabaseProgress = { id: string; progress: number }
 export type DownloadProgress = { progress: number; id: string; finished: boolean }
+export type EndgameAnalysis = { accuracy: number; technique_score: number; theoretical_knowledge: number; conversion_efficiency: number; defensive_skills: number }
 export type EngineConfig = { name: string; options: UciOptionConfig[] }
 export type EngineLog = { type: "gui"; value: string } | { type: "engine"; value: string }
 export type EngineOption = { name: string; value: string }
@@ -386,26 +454,38 @@ export type EngineOptions = { fen: string; moves: string[]; extraOptions: Engine
 export type Event = { id: number; name: string | null }
 export type FidePlayer = { fideid: number; name: string; country: string; sex: string; title: string | null; w_title: string | null; o_title: string | null; foa_title: string | null; rating: number | null; games: number | null; k: number | null; rapid_rating: number | null; rapid_games: number | null; rapid_k: number | null; blitz_rating: number | null; blitz_games: number | null; blitz_k: number | null; birthday: number | null; flag: string | null }
 export type FileMetadata = { last_modified: number }
+export type GameAnalysis = { game_id: string; player_name: string; color: string; result: string; moves: MoveAnalysis[]; weaknesses: WeaknessPattern[]; improvement_suggestions: ImprovementSuggestion[]; overall_accuracy: number; blunder_count: number; mistake_count: number; inaccuracy_count: number; opening_performance: OpeningAnalysis; middlegame_performance: MiddlegameAnalysis; endgame_performance: EndgameAnalysis }
 export type GameQueryJs = { options?: QueryOptions<GameSort> | null; player1?: number | null; player2?: number | null; tournament_id?: number | null; start_date?: string | null; end_date?: string | null; range1?: [number, number] | null; range2?: [number, number] | null; sides?: Sides | null; outcome?: string | null; position?: PositionQueryJs | null }
 export type GameSort = "id" | "date" | "whiteElo" | "blackElo" | "ply_count"
 export type GoMode = { t: "PlayersTime"; c: PlayersTime } | { t: "Depth"; c: number } | { t: "Time"; c: number } | { t: "Nodes"; c: number } | { t: "Infinite" }
+export type ImprovementCategory = "Tactics" | "Strategy" | "Openings" | "Endgames" | "TimeManagement" | "Psychology"
+export type ImprovementSuggestion = { category: ImprovementCategory; title: string; description: string; priority: number; study_resources: StudyResource[]; practice_exercises: string[]; estimated_improvement_time: string }
+export type MiddlegameAnalysis = { accuracy: number; tactical_awareness: number; positional_understanding: number; plan_execution: number; key_moments_handled: number; key_moments_missed: number }
 export type MonthData = { count: number; avg_elo: number }
+export type MoveAnalysis = { move_number: number; move_san: string; move_uci: string; evaluation_before: number; evaluation_after: number; evaluation_loss: number; best_move: string; classification: MoveClassification; time_spent: number | null; position_type: PositionType }
 export type MoveAnalysis = { best: BestMoves[]; novelty: boolean; is_sacrifice: boolean }
+export type MoveClassification = "Brilliant" | "Best" | "Excellent" | "Good" | "Theoretical" | "Inaccuracy" | "Mistake" | "Missed" | "Blunder" | "Forced"
 export type NormalizedGame = { id: number; fen: string; event: string; event_id: number; site: string; site_id: number; date?: string | null; time?: string | null; round?: string | null; white: string; white_id: number; white_elo?: number | null; black: string; black_id: number; black_elo?: number | null; result: Outcome; time_control?: string | null; eco?: string | null; ply_count?: number | null; moves: string }
+export type OpeningAnalysis = { opening_name: string; accuracy: number; book_moves: number; first_inaccuracy_move: number | null; common_mistakes: string[]; suggested_improvements: string[] }
+export type OpeningStats = { games_played: number; win_rate: number; average_accuracy: number; common_continuations: string[] }
 export type OutOpening = { name: string; fen: string }
 export type Outcome = "1-0" | "0-1" | "1/2-1/2" | "*"
+export type PerformancePoint = { date: string; accuracy: number; rating_estimate: number; games_count: number }
 export type Player = { id: number; name: string | null; elo: number | null }
 export type PlayerGameInfo = { won: number; lost: number; draw: number; data_per_month: ([string, MonthData])[]; white_openings: ([string, Results])[]; black_openings: ([string, Results])[] }
+export type PlayerProfile = { player_name: string; games_analyzed: number; overall_rating_estimate: number; strengths: string[]; weaknesses: WeaknessPattern[]; improvement_trajectory: PerformancePoint[]; opening_repertoire: { [key in string]: OpeningStats }; time_management_profile: TimeProfile }
 export type PlayerQuery = { options: QueryOptions<PlayerSort>; name?: string | null; range?: [number, number] | null }
 export type PlayerSort = "id" | "name" | "elo"
 export type PlayersTime = { white: number; black: number; winc: number; binc: number }
 export type PositionQueryJs = { fen: string; type_: string }
 export type PositionStats = { move: string; white: number; draw: number; black: number }
+export type PositionType = "Opening" | "Middlegame" | "Endgame" | "Tactical" | "Positional" | "TimeScramble"
 export type Puzzle = { id: number; fen: string; moves: string; rating: number; rating_deviation: number; popularity: number; nb_plays: number }
 export type PuzzleDatabaseInfo = { title: string; description: string; puzzleCount: number; storageSize: number; path: string }
 export type QueryOptions<SortT> = { skipCount: boolean; page?: number | null; pageSize?: number | null; sort: SortT; direction: SortDirection }
 export type QueryResponse<T> = { data: T; count: number | null }
 export type ReportProgress = { progress: number; id: string; finished: boolean }
+export type ResourceType = "Book" | "Video" | "Course" | "Website" | "Software" | "Exercise"
 export type Results = { won: number; lost: number; draw: number }
 export type Score = { value: ScoreValue; 
 /**
@@ -423,6 +503,9 @@ export type ScoreValue =
 { type: "mate"; value: number }
 export type Sides = "BlackWhite" | "WhiteBlack" | "Any"
 export type SortDirection = "asc" | "desc"
+export type StockfishInfo = { name: string; version: string; path: string; exists: boolean; executable: boolean; size_mb: number }
+export type StudyResource = { resource_type: ResourceType; title: string; description: string; url: string | null }
+export type TimeProfile = { average_time_per_move: number; time_distribution: { [key in string]: number }; time_trouble_frequency: number; time_management_score: number }
 export type Token = { type: "ParenOpen" } | { type: "ParenClose" } | { type: "Comment"; value: string } | { type: "San"; value: string } | { type: "Header"; value: { tag: string; value: string } } | { type: "Nag"; value: string } | { type: "Outcome"; value: string }
 export type TournamentQuery = { options: QueryOptions<TournamentSort>; name: string | null }
 export type TournamentSort = "id" | "name"
@@ -498,6 +581,8 @@ name: string;
  * The default value of this string option.
  */
 default: string | null } }
+export type WeaknessPattern = { pattern_type: WeaknessType; frequency: number; severity: number; examples: string[]; description: string; improvement_priority: number }
+export type WeaknessType = "MissedTactics" | "HangingPieces" | "BackRankWeakness" | "PinAndSkewer" | "ForkVulnerability" | "PoorPawnStructure" | "WeakSquares" | "BadBishop" | "PassivePieces" | "KingSafety" | "OpeningPrinciples" | "DevelopmentLag" | "CenterControl" | "CastlingDelay" | "EndgameTechnique" | "PawnEndgames" | "RookEndgames" | "OppositionErrors" | "TimeManagement" | "TimeScrambleMistakes" | "ComplexPositionAvoidance" | "OverlyAggressive" | "OverlyPassive"
 
 /** tauri-specta globals **/
 
