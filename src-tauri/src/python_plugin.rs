@@ -1,11 +1,8 @@
 use std::path::PathBuf;
 use std::process::Stdio;
-use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use specta::Type;
-use tauri::async_runtime::Mutex;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, ChildStdout};
 
@@ -35,12 +32,18 @@ impl PythonPlugin {
             .and_then(|exe| exe.parent().map(|p| p.to_path_buf()))
             .and_then(|target| {
                 log::info!("Python plugin: Executable parent: {:?}", target);
-                // If in target/debug or target/release, go up 2 more levels
+                // If in target/debug or target/release, go up 3 levels to project root
+                // Path: target/debug/en-croissant.exe -> target/debug -> target -> src-tauri -> project_root
                 if target.ends_with("debug") || target.ends_with("release") {
-                    let root = target.parent().and_then(|p| p.parent()).map(|p| p.to_path_buf());
+                    let root = target
+                        .parent() // target/debug -> target
+                        .and_then(|p| p.parent()) // target -> src-tauri
+                        .and_then(|p| p.parent()) // src-tauri -> project_root
+                        .map(|p| p.to_path_buf());
                     log::info!("Python plugin: Detected dev build, going up to: {:?}", root);
                     root
                 } else {
+                    // Production build - executable is likely at project root or in a bundle
                     Some(target)
                 }
             })
@@ -51,14 +54,29 @@ impl PythonPlugin {
         let plugin_dir = project_root.join("python_chess_plugin");
         log::info!("Python plugin: Plugin directory (raw): {:?}", plugin_dir);
 
-        // Canonicalize the path to ensure it's absolute and properly formatted for Windows
-        let plugin_dir = plugin_dir.canonicalize().unwrap_or_else(|e| {
-            log::error!("Python plugin: Failed to canonicalize plugin_dir: {}", e);
-            plugin_dir
-        });
-
-        log::info!("Python plugin: Plugin directory (canonicalized): {:?}", plugin_dir);
+        // Don't use canonicalize() on Windows - it creates UNC paths (\\?\C:\...)
+        // which Python's subprocess cannot handle, causing Error 267
+        // The path is already absolute from project_root resolution
+        log::info!("Python plugin: Plugin directory (absolute): {:?}", plugin_dir);
         log::info!("Python plugin: Plugin directory exists: {}", plugin_dir.exists());
+        log::info!("Python plugin: Plugin directory is_dir: {}", plugin_dir.is_dir());
+
+        // Validate plugin directory exists and is a directory
+        if !plugin_dir.exists() {
+            log::error!("Python plugin: Plugin directory not found: {:?}", plugin_dir);
+            return Err(Error::Io(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                format!("Plugin directory not found: {:?}", plugin_dir),
+            )));
+        }
+
+        if !plugin_dir.is_dir() {
+            log::error!("Python plugin: Path is not a directory: {:?}", plugin_dir);
+            return Err(Error::Io(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("Plugin path is not a directory: {:?}", plugin_dir),
+            )));
+        }
 
         // Determine Python executable path - use venv python if available
         let python_exe = if let Some(path) = python_path {
@@ -93,8 +111,23 @@ impl PythonPlugin {
             .spawn()
             .map_err(|e| {
                 log::error!("Python plugin: Failed to spawn process: {}", e);
+                log::error!("Python plugin: OS error code: {:?}", e.raw_os_error());
                 log::error!("Python plugin: Python exe: {:?}", python_exe);
                 log::error!("Python plugin: Working dir: {:?}", plugin_dir);
+                log::error!("Python plugin: Working dir exists: {}", plugin_dir.exists());
+                log::error!("Python plugin: Working dir is_dir: {}", plugin_dir.is_dir());
+
+                #[cfg(windows)]
+                {
+                    // Check for Windows UNC path issue
+                    if let Some(path_str) = plugin_dir.to_str() {
+                        if path_str.starts_with(r"\\?\") {
+                            log::error!("Python plugin: WINDOWS UNC PATH DETECTED! This will cause Error 267!");
+                            log::error!("Python plugin: UNC path: {}", path_str);
+                        }
+                    }
+                }
+
                 e
             })?;
 
