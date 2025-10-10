@@ -13,6 +13,7 @@ mod oauth;
 mod opening;
 mod pgn;
 mod puzzle;
+mod python_plugin;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -45,6 +46,9 @@ use crate::lexer::lex_pgn;
 use crate::oauth::authenticate;
 use crate::pgn::{count_pgn_games, delete_game, read_games, write_game};
 use crate::puzzle::{get_puzzle, get_puzzle_db_info};
+use crate::python_plugin::{
+    get_best_moves_python, ping_python_plugin, shutdown_python_plugin,
+};
 use crate::{
     chess::get_best_moves,
     db::{
@@ -83,6 +87,8 @@ pub struct AppState {
     fide_players: RwLock<Vec<FidePlayer>>,
     engine_processes: DashMap<(String, String), Arc<tokio::sync::Mutex<EngineProcess>>>,
     auth: AuthState,
+    #[derivative(Default(value = "Arc::new(tauri::async_runtime::Mutex::new(None))"))]
+    python_plugin: Arc<tauri::async_runtime::Mutex<Option<python_plugin::PythonPlugin>>>,
 }
 
 const REQUIRED_DIRS: &[(BaseDirectory, &str)] = &[
@@ -155,7 +161,10 @@ fn main() {
             get_games,
             search_position,
             get_players,
-            get_puzzle_db_info
+            get_puzzle_db_info,
+            get_best_moves_python,
+            ping_python_plugin,
+            shutdown_python_plugin
         ))
         .events(tauri_specta::collect_events!(
             BestMovesPayload,

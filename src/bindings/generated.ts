@@ -349,6 +349,39 @@ async getPuzzleDbInfo(file: string) : Promise<Result<PuzzleDatabaseInfo, string>
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
+},
+/**
+ * Analyze position using Python plugin
+ */
+async getBestMovesPython(id: string, enginePath: string, tab: string, goMode: GoMode, options: EngineOptions) : Promise<Result<BestMoves[], string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_best_moves_python", { id, enginePath, tab, goMode, options }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Ping Python plugin (health check)
+ */
+async pingPythonPlugin() : Promise<Result<string, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("ping_python_plugin") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Shutdown Python plugin
+ */
+async shutdownPythonPlugin() : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("shutdown_python_plugin") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
 }
 }
 

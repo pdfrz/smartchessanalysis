@@ -1,0 +1,64 @@
+{
+  "engines": {
+    "stockfish": {
+      "path": "C:/path/to/stockfish.exe",
+      "name": "Stockfish 16.1",
+      "options": {
+        "Threads": 4,
+        "Hash": 128,
+        "MultiPV": 1,
+        "UCI_Chess960": false
+      }
+    },
+    "leela": {
+      "path": "C:/path/to/lc0.exe",
+      "name": "Leela Chess Zero",
+      "options": {
+        "Threads": 2,
+        "Backend": "cuda",
+        "BackendOptions": "gpu=0",
+        "NNCacheSize": "2000000"
+      }
+    }
+  },
+  "analysis_profiles": {
+    "fast": {
+      "description": "Quick analysis for rapid feedback",
+      "go_mode": {
+        "t": "Depth",
+        "c": 15
+      },
+      "multipv": 1
+    },
+    "balanced": {
+      "description": "Balanced analysis for general use",
+      "go_mode": {
+        "t": "Depth",
+        "c": 20
+      },
+      "multipv": 2
+    },
+    "deep": {
+      "description": "Deep analysis for critical positions",
+      "go_mode": {
+        "t": "Depth",
+        "c": 30
+      },
+      "multipv": 3
+    },
+    "time_based": {
+      "description": "Time-limited analysis",
+      "go_mode": {
+        "t": "Time",
+        "c": 5000
+      },
+      "multipv": 2
+    }
+  },
+  "settings": {
+    "log_level": "INFO",
+    "enable_tablebase": false,
+    "tablebase_path": null,
+    "default_multipv": 1
+  }
+}
