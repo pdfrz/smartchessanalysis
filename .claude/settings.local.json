@@ -6,7 +6,9 @@
       "Bash(tree:*)",
       "Bash(venv/Scripts/python.exe -m pip:*)",
       "Bash(venv/Scripts/python.exe -c \"import chess_plugin; print(chess_plugin.__file__); print(chess_plugin.__version__)\")",
-      "Bash(cargo check:*)"
+      "Bash(cargo check:*)",
+      "Bash(pnpm build-vite:*)",
+      "Bash(./python.exe -m chess_plugin --help)"
     ],
     "deny": [],
     "ask": []

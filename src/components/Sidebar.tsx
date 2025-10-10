@@ -5,6 +5,7 @@ import {
   IconCpu,
   IconDatabase,
   IconFiles,
+  IconRobot,
   IconSettings,
   IconUser,
 } from "@tabler/icons-react";
@@ -46,6 +47,7 @@ const linksdata = [
     url: "/databases",
   },
   { icon: IconCpu, label: "Engines", url: "/engines" },
+  { icon: IconRobot, label: "PythonAnalysis", url: "/python-analysis" },
 ];
 
 export function SideBar() {

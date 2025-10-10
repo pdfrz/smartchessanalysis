@@ -240,6 +240,158 @@ pub struct BestMoves {
     nps: u32,
 }
 
+// Manual implementation of Deserialize for BestMoves
+// This is needed because Score from vampirc-uci doesn't implement Deserialize
+impl<'de> Deserialize<'de> for BestMoves {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        use serde::de::{self, MapAccess, Visitor};
+        use std::fmt;
+
+        #[derive(Deserialize)]
+        #[serde(field_identifier, rename_all = "camelCase")]
+        enum Field {
+            Nodes,
+            Depth,
+            Score,
+            UciMoves,
+            SanMoves,
+            Multipv,
+            Nps,
+        }
+
+        struct BestMovesVisitor;
+
+        impl<'de> Visitor<'de> for BestMovesVisitor {
+            type Value = BestMoves;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+                formatter.write_str("struct BestMoves")
+            }
+
+            fn visit_map<V>(self, mut map: V) -> Result<BestMoves, V::Error>
+            where
+                V: MapAccess<'de>,
+            {
+                let mut nodes = None;
+                let mut depth = None;
+                let mut score = None;
+                let mut uci_moves = None;
+                let mut san_moves = None;
+                let mut multipv = None;
+                let mut nps = None;
+
+                while let Some(key) = map.next_key()? {
+                    match key {
+                        Field::Nodes => {
+                            if nodes.is_some() {
+                                return Err(de::Error::duplicate_field("nodes"));
+                            }
+                            nodes = Some(map.next_value()?);
+                        }
+                        Field::Depth => {
+                            if depth.is_some() {
+                                return Err(de::Error::duplicate_field("depth"));
+                            }
+                            depth = Some(map.next_value()?);
+                        }
+                        Field::Score => {
+                            if score.is_some() {
+                                return Err(de::Error::duplicate_field("score"));
+                            }
+                            // Parse Score manually from JSON value
+                            let score_value: serde_json::Value = map.next_value()?;
+                            score = Some(parse_score_from_json(&score_value).map_err(de::Error::custom)?);
+                        }
+                        Field::UciMoves => {
+                            if uci_moves.is_some() {
+                                return Err(de::Error::duplicate_field("uciMoves"));
+                            }
+                            uci_moves = Some(map.next_value()?);
+                        }
+                        Field::SanMoves => {
+                            if san_moves.is_some() {
+                                return Err(de::Error::duplicate_field("sanMoves"));
+                            }
+                            san_moves = Some(map.next_value()?);
+                        }
+                        Field::Multipv => {
+                            if multipv.is_some() {
+                                return Err(de::Error::duplicate_field("multipv"));
+                            }
+                            multipv = Some(map.next_value()?);
+                        }
+                        Field::Nps => {
+                            if nps.is_some() {
+                                return Err(de::Error::duplicate_field("nps"));
+                            }
+                            nps = Some(map.next_value()?);
+                        }
+                    }
+                }
+
+                Ok(BestMoves {
+                    nodes: nodes.ok_or_else(|| de::Error::missing_field("nodes"))?,
+                    depth: depth.ok_or_else(|| de::Error::missing_field("depth"))?,
+                    score: score.ok_or_else(|| de::Error::missing_field("score"))?,
+                    uci_moves: uci_moves.ok_or_else(|| de::Error::missing_field("uciMoves"))?,
+                    san_moves: san_moves.ok_or_else(|| de::Error::missing_field("sanMoves"))?,
+                    multipv: multipv.unwrap_or(1),
+                    nps: nps.ok_or_else(|| de::Error::missing_field("nps"))?,
+                })
+            }
+        }
+
+        deserializer.deserialize_struct(
+            "BestMoves",
+            &["nodes", "depth", "score", "uciMoves", "sanMoves", "multipv", "nps"],
+            BestMovesVisitor,
+        )
+    }
+}
+
+// Helper function to parse Score from JSON
+fn parse_score_from_json(value: &serde_json::Value) -> Result<Score, String> {
+    let value_field = value
+        .get("value")
+        .ok_or_else(|| "Missing 'value' field in score".to_string())?;
+
+    let score_value = if let Some(cp) = value_field.get("Cp").and_then(|v| v.as_i64()) {
+        ScoreValue::Cp(cp as i32)
+    } else if let Some(mate) = value_field.get("Mate").and_then(|v| v.as_i64()) {
+        ScoreValue::Mate(mate as i32)
+    } else {
+        return Err("Score must have either 'Cp' or 'Mate'".to_string());
+    };
+
+    let wdl = value.get("wdl").and_then(|w| {
+        if w.is_null() {
+            None
+        } else {
+            w.as_array().and_then(|arr| {
+                if arr.len() == 3 {
+                    Some((
+                        arr[0].as_i64()? as i32,
+                        arr[1].as_i64()? as i32,
+                        arr[2].as_i64()? as i32,
+                    ))
+                } else {
+                    None
+                }
+            })
+        }
+    });
+
+    Ok(Score {
+        value: score_value,
+        wdl,
+        lower_bound: None,
+        upper_bound: None,
+    })
+}
+
 #[derive(Serialize, Debug, Clone, Type, Event)]
 #[serde(rename_all = "camelCase")]
 pub struct BestMovesPayload {

@@ -22,28 +22,81 @@ pub struct PythonPlugin {
 impl PythonPlugin {
     /// Spawn a new Python plugin process
     pub async fn new(python_path: Option<PathBuf>) -> Result<Self, Error> {
+        // Get the current working directory first
+        let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        log::info!("Python plugin: Current working directory: {:?}", cwd);
+
+        // Get the project root directory (parent of src-tauri)
+        let exe_path = std::env::current_exe().ok();
+        log::info!("Python plugin: Executable path: {:?}", exe_path);
+
+        let project_root = exe_path
+            .as_ref()
+            .and_then(|exe| exe.parent().map(|p| p.to_path_buf()))
+            .and_then(|target| {
+                log::info!("Python plugin: Executable parent: {:?}", target);
+                // If in target/debug or target/release, go up 2 more levels
+                if target.ends_with("debug") || target.ends_with("release") {
+                    let root = target.parent().and_then(|p| p.parent()).map(|p| p.to_path_buf());
+                    log::info!("Python plugin: Detected dev build, going up to: {:?}", root);
+                    root
+                } else {
+                    Some(target)
+                }
+            })
+            .unwrap_or_else(|| cwd.clone());
+
+        log::info!("Python plugin: Resolved project root: {:?}", project_root);
+
+        let plugin_dir = project_root.join("python_chess_plugin");
+        log::info!("Python plugin: Plugin directory (raw): {:?}", plugin_dir);
+
+        // Canonicalize the path to ensure it's absolute and properly formatted for Windows
+        let plugin_dir = plugin_dir.canonicalize().unwrap_or_else(|e| {
+            log::error!("Python plugin: Failed to canonicalize plugin_dir: {}", e);
+            plugin_dir
+        });
+
+        log::info!("Python plugin: Plugin directory (canonicalized): {:?}", plugin_dir);
+        log::info!("Python plugin: Plugin directory exists: {}", plugin_dir.exists());
+
         // Determine Python executable path - use venv python if available
         let python_exe = if let Some(path) = python_path {
+            log::info!("Python plugin: Using provided python path: {:?}", path);
             path
         } else {
             // Try venv python first, fallback to system python
-            let venv_python = PathBuf::from("python_chess_plugin/venv/Scripts/python.exe");
+            let venv_python = plugin_dir.join("venv").join("Scripts").join("python.exe");
+            log::info!("Python plugin: Checking venv python at: {:?}", venv_python);
+            log::info!("Python plugin: Venv python exists: {}", venv_python.exists());
+
             if venv_python.exists() {
+                log::info!("Python plugin: Using venv python");
                 venv_python
             } else {
+                log::info!("Python plugin: Falling back to system python");
                 PathBuf::from("python")
             }
         };
+
+        log::info!("Python plugin: Final python executable: {:?}", python_exe);
+        log::info!("Python plugin: Setting working directory to: {:?}", plugin_dir);
 
         // Spawn Python subprocess using module syntax: python -m chess_plugin
         let mut child = tokio::process::Command::new(&python_exe)
             .arg("-m")
             .arg("chess_plugin")
-            .current_dir("python_chess_plugin") // Set working directory
+            .current_dir(&plugin_dir) // Set working directory to absolute path
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit()) // Inherit stderr for logging
-            .spawn()?;
+            .spawn()
+            .map_err(|e| {
+                log::error!("Python plugin: Failed to spawn process: {}", e);
+                log::error!("Python plugin: Python exe: {:?}", python_exe);
+                log::error!("Python plugin: Working dir: {:?}", plugin_dir);
+                e
+            })?;
 
         // Get stdin/stdout handles
         let stdin = child.stdin.take().ok_or(Error::NoStdin)?;
@@ -135,6 +188,40 @@ pub struct PythonEngineConfig {
     pub options: std::collections::HashMap<String, String>,
 }
 
+/// Serializable wrapper for EngineOption since EngineOption has private fields
+#[derive(Serialize, Debug, Clone)]
+struct SerializableEngineOption {
+    name: String,
+    value: String,
+}
+
+impl SerializableEngineOption {
+    /// Convert from EngineOption by extracting name and value through Debug formatting
+    /// This is a workaround since EngineOption fields are private
+    fn from_engine_option(opt: &crate::chess::EngineOption) -> Self {
+        // Format the EngineOption using Debug
+        let debug_str = format!("{:?}", opt);
+
+        // Parse the debug string: "EngineOption { name: \"ThreadLimit\", value: \"4\" }"
+        // This is safe because we control the EngineOption type definition
+        let name = debug_str
+            .split("name: \"")
+            .nth(1)
+            .and_then(|s| s.split('"').next())
+            .unwrap_or("")
+            .to_string();
+
+        let value = debug_str
+            .split("value: \"")
+            .nth(1)
+            .and_then(|s| s.split('"').next())
+            .unwrap_or("")
+            .to_string();
+
+        Self { name, value }
+    }
+}
+
 /// Convert GoMode to Python format
 fn convert_go_mode(mode: &GoMode) -> Value {
     match mode {
@@ -159,10 +246,10 @@ pub async fn get_best_moves_python(
     tab: String,
     go_mode: GoMode,
     options: EngineOptions,
-    plugin: tauri::State<'_, Arc<Mutex<Option<PythonPlugin>>>>,
+    state: tauri::State<'_, crate::AppState>,
 ) -> Result<Vec<BestMoves>, Error> {
     // Initialize plugin if not already running
-    let mut plugin_lock = plugin.lock().await;
+    let mut plugin_lock = state.python_plugin.lock().await;
 
     if plugin_lock.is_none() {
         *plugin_lock = Some(PythonPlugin::new(None).await?);
@@ -173,20 +260,34 @@ pub async fn get_best_moves_python(
     // Build request parameters
     let mut engines = std::collections::HashMap::new();
 
-    // For now, send minimal engine configuration since we can't access EngineOption fields
-    // The Python plugin will use default options or config from its own engines.json
-    let options_map: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    // Convert EngineOptions to HashMap using our SerializableEngineOption wrapper
+    let mut options_map: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    for option in &options.extra_options {
+        let serializable = SerializableEngineOption::from_engine_option(option);
+        options_map.insert(serializable.name, serializable.value);
+    }
 
     let engine_config = PythonEngineConfig {
         path: engine_path.clone(),
         name: id.clone(),
-        options: options_map,
+        options: options_map.clone(),
     };
 
     engines.insert(id.clone(), engine_config);
 
-    // Use default multipv since we can't access extra_options fields
-    let multipv = 1;
+    // Extract multipv from extra_options if present, default to 1
+    let multipv = options
+        .extra_options
+        .iter()
+        .find(|opt| {
+            let serializable = SerializableEngineOption::from_engine_option(opt);
+            serializable.name == "MultiPV"
+        })
+        .and_then(|opt| {
+            let serializable = SerializableEngineOption::from_engine_option(opt);
+            serializable.value.parse::<u16>().ok()
+        })
+        .unwrap_or(1);
 
     let params = serde_json::json!({
         "fen": options.fen,
@@ -206,19 +307,24 @@ pub async fn get_best_moves_python(
     let response = plugin_instance.send_request(&request).await?;
 
     // Parse response - extract engine results
-    let _engine_results = response
+    let engine_results_value = response
         .get(&id)
-        .and_then(|v| v.as_array())
-        .ok_or_else(|| Error::Io(std::io::Error::new(
-            std::io::ErrorKind::Other,
-            "Invalid response format",
-        )))?;
+        .ok_or_else(|| {
+            Error::Io(std::io::Error::new(
+                std::io::ErrorKind::Other,
+                format!("Engine '{}' not found in response", id),
+            ))
+        })?;
 
-    // Convert to BestMoves format
-    // Since BestMoves doesn't implement Deserialize, we need to return the raw JSON
-    // and let the frontend handle it, or construct BestMoves manually
-    // For now, return empty vec as placeholder - this needs frontend integration
-    let best_moves: Vec<BestMoves> = Vec::new();
+    // Deserialize the engine results array into Vec<BestMoves>
+    // Now that BestMoves implements Deserialize, this should work
+    let best_moves: Vec<BestMoves> = serde_json::from_value(engine_results_value.clone())
+        .map_err(|e| {
+            Error::Io(std::io::Error::new(
+                std::io::ErrorKind::Other,
+                format!("Failed to deserialize BestMoves: {}", e),
+            ))
+        })?;
 
     Ok(best_moves)
 }
@@ -227,9 +333,9 @@ pub async fn get_best_moves_python(
 #[tauri::command]
 #[specta::specta]
 pub async fn shutdown_python_plugin(
-    plugin: tauri::State<'_, Arc<Mutex<Option<PythonPlugin>>>>,
+    state: tauri::State<'_, crate::AppState>,
 ) -> Result<(), Error> {
-    let mut plugin_lock = plugin.lock().await;
+    let mut plugin_lock = state.python_plugin.lock().await;
 
     if let Some(mut plugin_instance) = plugin_lock.take() {
         plugin_instance.shutdown().await?;
@@ -242,9 +348,9 @@ pub async fn shutdown_python_plugin(
 #[tauri::command]
 #[specta::specta]
 pub async fn ping_python_plugin(
-    plugin: tauri::State<'_, Arc<Mutex<Option<PythonPlugin>>>>,
+    state: tauri::State<'_, crate::AppState>,
 ) -> Result<String, Error> {
-    let mut plugin_lock = plugin.lock().await;
+    let mut plugin_lock = state.python_plugin.lock().await;
 
     if plugin_lock.is_none() {
         *plugin_lock = Some(PythonPlugin::new(None).await?);

@@ -12,6 +12,7 @@
 
 import { Route as rootRoute } from './routes/__root'
 import { Route as SettingsImport } from './routes/settings'
+import { Route as PythonAnalysisImport } from './routes/python-analysis'
 import { Route as FilesImport } from './routes/files'
 import { Route as EnginesImport } from './routes/engines'
 import { Route as AccountsImport } from './routes/accounts'
@@ -23,6 +24,11 @@ import { Route as DatabasesDatabaseIdImport } from './routes/databases/$database
 
 const SettingsRoute = SettingsImport.update({
   path: '/settings',
+  getParentRoute: () => rootRoute,
+} as any)
+
+const PythonAnalysisRoute = PythonAnalysisImport.update({
+  path: '/python-analysis',
   getParentRoute: () => rootRoute,
 } as any)
 
@@ -76,6 +82,10 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof FilesImport
       parentRoute: typeof rootRoute
     }
+    '/python-analysis': {
+      preLoaderRoute: typeof PythonAnalysisImport
+      parentRoute: typeof rootRoute
+    }
     '/settings': {
       preLoaderRoute: typeof SettingsImport
       parentRoute: typeof rootRoute
@@ -98,6 +108,7 @@ export const routeTree = rootRoute.addChildren([
   AccountsRoute,
   EnginesRoute,
   FilesRoute,
+  PythonAnalysisRoute,
   SettingsRoute,
   DatabasesDatabaseIdRoute,
   DatabasesIndexRoute,
