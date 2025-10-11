@@ -214,11 +214,19 @@ struct PythonRPCResponse {
 }
 
 /// Python engine configuration
-#[derive(Serialize, Deserialize, Debug, Clone)]
+#[derive(Serialize, Deserialize, Debug, Clone, specta::Type)]
 pub struct PythonEngineConfig {
     pub path: String,
     pub name: String,
     pub options: std::collections::HashMap<String, String>,
+}
+
+/// Game analysis response from Python plugin
+#[derive(Serialize, Deserialize, Debug, Clone, specta::Type)]
+pub struct GameAnalysisResponse {
+    /// The raw JSON response data as a string
+    /// This allows flexible handling of the response structure
+    pub data: String,
 }
 
 /// Serializable wrapper for EngineOption since EngineOption has private fields
@@ -411,7 +419,7 @@ pub async fn analyze_game_python(
     mode: String,
     include_leela: bool,
     state: tauri::State<'_, crate::AppState>,
-) -> Result<Value, Error> {
+) -> Result<GameAnalysisResponse, Error> {
     // Initialize plugin if not already running
     let mut plugin_lock = state.python_plugin.lock().await;
 
@@ -438,5 +446,8 @@ pub async fn analyze_game_python(
     // Send request and get response
     let response = plugin_instance.send_request(&request).await?;
 
-    Ok(response)
+    // Wrap the response in our struct
+    Ok(GameAnalysisResponse {
+        data: response.to_string(),
+    })
 }

@@ -36,10 +36,9 @@ interface BestMoveWithEngine extends BestMoves {
 
 const DEFAULT_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 
-// Default engine paths from engines.json configuration
-const DEFAULT_STOCKFISH_PATH = "stockfish-windows-x86-64-avx2/stockfish/stockfish-windows-x86-64-avx2.exe";
-const DEFAULT_LEELA_CUDA_PATH = "lc0-v0.32.0-windows-gpu-nvidia-cuda12/lc0.exe";
-const DEFAULT_LEELA_CPU_PATH = "lc0-v0.32.0-windows-cpu-dnnl/lc0.exe";
+// Preloaded engine paths - configured to use installed engines
+const DEFAULT_STOCKFISH_PATH = "D:\\chesstest\\stockfish-windows-x86-64-avx2\\stockfish\\stockfish-windows-x86-64-avx2.exe";
+const DEFAULT_LEELA_PATH = "D:\\chesstest\\lc0-v0.32.0-windows-gpu-nvidia-cuda12\\lc0.exe";
 
 function PythonAnalysisPage() {
   const [analyzing, setAnalyzing] = useState(false);
@@ -50,8 +49,6 @@ function PythonAnalysisPage() {
   const form = useForm({
     initialValues: {
       fen: DEFAULT_FEN,
-      stockfishPath: DEFAULT_STOCKFISH_PATH,
-      leelaPath: DEFAULT_LEELA_CUDA_PATH,
       depth: 20,
     },
     validate: {
@@ -66,13 +63,6 @@ function PythonAnalysisPage() {
         }
         return null;
       },
-      stockfishPath: (value) => {
-        if (!value || value.trim() === "") {
-          return "Stockfish path is required";
-        }
-        return null;
-      },
-      // Leela is optional
     },
   });
 
@@ -107,23 +97,39 @@ function PythonAnalysisPage() {
     setResults(null);
 
     try {
-      // Analyze with Stockfish first
-      const stockfishResult = await commands.getBestMovesPython(
-        "stockfish",
-        values.stockfishPath,
-        "python-analysis-tab",
-        { t: "Depth", c: Number(values.depth) }, // FIX: Convert to number!
-        {
-          fen: values.fen,
-          moves: [],
-          extraOptions: [],
-        }
-      );
+      // Analyze with both Stockfish and Leela concurrently
+      // Stockfish uses depth, Leela uses nodes (better for neural network engines)
+      const leelaNodes = Number(values.depth) * 800; // Approximate conversion: depth 20 = 16000 nodes
+
+      const [stockfishResult, leelaResult] = await Promise.all([
+        commands.getBestMovesPython(
+          "stockfish",
+          DEFAULT_STOCKFISH_PATH,
+          "python-analysis-tab",
+          { t: "Depth", c: Number(values.depth) },
+          {
+            fen: values.fen,
+            moves: [],
+            extraOptions: [],
+          }
+        ),
+        commands.getBestMovesPython(
+          "leela",
+          DEFAULT_LEELA_PATH,
+          "python-analysis-tab",
+          { t: "Nodes", c: leelaNodes },
+          {
+            fen: values.fen,
+            moves: [],
+            extraOptions: [],
+          }
+        ),
+      ]);
 
       let allResults: BestMoveWithEngine[] = [];
 
+      // Process Stockfish results
       if (stockfishResult.status === "ok" && stockfishResult.data) {
-        // Add engine tag to each result
         const stockfishMoves = stockfishResult.data.map(move => ({
           ...move,
           engine: "Stockfish" as const
@@ -134,35 +140,20 @@ function PythonAnalysisPage() {
         throw new Error(error);
       }
 
-      // If Leela path provided, analyze with Leela too (CONCURRENT)
-      if (values.leelaPath && values.leelaPath.trim() !== "") {
-        const leelaResult = await commands.getBestMovesPython(
-          "leela",
-          values.leelaPath,
-          "python-analysis-tab",
-          { t: "Depth", c: Number(values.depth) },
-          {
-            fen: values.fen,
-            moves: [],
-            extraOptions: [],
-          }
-        );
-
-        if (leelaResult.status === "ok" && leelaResult.data) {
-          // Add engine tag to each result
-          const leelaMoves = leelaResult.data.map(move => ({
-            ...move,
-            engine: "Leela" as const
-          }));
-          allResults = [...allResults, ...leelaMoves];
-        }
-        // Don't fail if Leela fails, just skip it
+      // Process Leela results
+      if (leelaResult.status === "ok" && leelaResult.data) {
+        const leelaMoves = leelaResult.data.map(move => ({
+          ...move,
+          engine: "Leela" as const
+        }));
+        allResults = [...allResults, ...leelaMoves];
       }
+      // Don't fail if Leela fails, just continue with Stockfish results
 
       setResults(allResults);
       notifications.show({
         title: "Analysis Complete",
-        message: `Found ${allResults.length} line(s) from ${values.leelaPath ? "Stockfish + Leela" : "Stockfish"}`,
+        message: `Found ${allResults.length} line(s) from Stockfish + Leela`,
         color: "green",
         icon: <IconCheck size="1.1rem" />,
       });
@@ -233,69 +224,26 @@ function PythonAnalysisPage() {
                 disabled={analyzing}
               />
 
-              <Stack gap="xs">
-                <TextInput
-                  label="Stockfish Path"
-                  placeholder="C:/path/to/stockfish.exe"
-                  description="Default path from engines.json configuration"
-                  {...form.getInputProps("stockfishPath")}
-                  disabled={analyzing}
-                />
-                <Group gap="xs">
-                  <Button
-                    variant="subtle"
-                    size="xs"
-                    onClick={() => form.setFieldValue("stockfishPath", DEFAULT_STOCKFISH_PATH)}
-                    disabled={analyzing}
-                  >
-                    Reset to Default
-                  </Button>
-                </Group>
-              </Stack>
-
-              <Stack gap="xs">
-                <TextInput
-                  label="Leela Chess Zero Path (Optional)"
-                  placeholder="C:/path/to/lc0.exe"
-                  description="Default: CUDA-accelerated version (switch to CPU if needed)"
-                  {...form.getInputProps("leelaPath")}
-                  disabled={analyzing}
-                />
-                <Group gap="xs">
-                  <Button
-                    variant="subtle"
-                    size="xs"
-                    onClick={() => form.setFieldValue("leelaPath", DEFAULT_LEELA_CUDA_PATH)}
-                    disabled={analyzing}
-                  >
-                    Use CUDA Leela
-                  </Button>
-                  <Button
-                    variant="subtle"
-                    size="xs"
-                    onClick={() => form.setFieldValue("leelaPath", DEFAULT_LEELA_CPU_PATH)}
-                    disabled={analyzing}
-                  >
-                    Use CPU Leela
-                  </Button>
-                  <Button
-                    variant="subtle"
-                    size="xs"
-                    onClick={() => form.setFieldValue("leelaPath", "")}
-                    disabled={analyzing}
-                  >
-                    Clear
-                  </Button>
-                </Group>
-              </Stack>
-
               <TextInput
                 label="Search Depth"
                 type="number"
                 placeholder="20"
+                description="Stockfish will search to this depth; Leela will use ~800 nodes per depth level"
                 {...form.getInputProps("depth")}
                 disabled={analyzing}
               />
+
+              <Alert icon={<IconRobot size="1rem" />} title="Engines Configured" color="blue" variant="light">
+                <Text size="sm">
+                  <strong>Stockfish:</strong> {DEFAULT_STOCKFISH_PATH}
+                </Text>
+                <Text size="sm" mt="xs">
+                  <strong>Leela Chess Zero:</strong> {DEFAULT_LEELA_PATH}
+                </Text>
+                <Text size="xs" c="dimmed" mt="xs">
+                  Both engines will analyze the position concurrently (Stockfish uses depth, Leela uses nodes)
+                </Text>
+              </Alert>
 
               <Group justify="flex-end">
                 <Button
@@ -408,15 +356,13 @@ function PythonAnalysisPage() {
                 1. Make sure the Python chess plugin is installed and the virtual environment is activated
               </Text>
               <Text size="sm">2. Enter a valid FEN position or use the starting position</Text>
-              <Text size="sm">3. Engine paths are pre-filled with defaults from engines.json - modify if needed</Text>
-              <Text size="sm">4. For Leela, choose between CUDA (GPU-accelerated) or CPU version</Text>
-              <Text size="sm">5. Set the desired search depth (higher = deeper analysis, slower)</Text>
-              <Text size="sm">6. Click "Analyze Position" to start the analysis</Text>
+              <Text size="sm">3. Set the desired search depth (higher = deeper analysis, slower)</Text>
+              <Text size="sm">4. Click "Analyze Position" to start the analysis</Text>
               <Text size="sm" fw={600} mt="xs">
-                💡 Tip: When both engines are configured, they will analyze concurrently for faster results!
+                💡 Both Stockfish and Leela Chess Zero are preconfigured and will analyze concurrently for maximum performance!
               </Text>
               <Text size="sm" fw={600} c="blue">
-                🚀 Default paths are relative to python_chess_plugin/ directory
+                🚀 No manual engine configuration needed - everything is ready to go!
               </Text>
             </Stack>
           </Card>

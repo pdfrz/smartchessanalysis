@@ -362,6 +362,17 @@ async getBestMovesPython(id: string, enginePath: string, tab: string, goMode: Go
 }
 },
 /**
+ * Analyze complete chess game
+ */
+async analyzeGamePython(pgn: string, engines: { [key in string]: PythonEngineConfig }, mode: string, includeLeela: boolean) : Promise<Result<GameAnalysisResponse, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("analyze_game_python", { pgn, engines, mode, includeLeela }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Ping Python plugin (health check)
  */
 async pingPythonPlugin() : Promise<Result<string, string>> {
@@ -419,6 +430,15 @@ export type EngineOptions = { fen: string; moves: string[]; extraOptions: Engine
 export type Event = { id: number; name: string | null }
 export type FidePlayer = { fideid: number; name: string; country: string; sex: string; title: string | null; w_title: string | null; o_title: string | null; foa_title: string | null; rating: number | null; games: number | null; k: number | null; rapid_rating: number | null; rapid_games: number | null; rapid_k: number | null; blitz_rating: number | null; blitz_games: number | null; blitz_k: number | null; birthday: number | null; flag: string | null }
 export type FileMetadata = { last_modified: number }
+/**
+ * Game analysis response from Python plugin
+ */
+export type GameAnalysisResponse = { 
+/**
+ * The raw JSON response data as a string
+ * This allows flexible handling of the response structure
+ */
+data: string }
 export type GameQueryJs = { options?: QueryOptions<GameSort> | null; player1?: number | null; player2?: number | null; tournament_id?: number | null; start_date?: string | null; end_date?: string | null; range1?: [number, number] | null; range2?: [number, number] | null; sides?: Sides | null; outcome?: string | null; position?: PositionQueryJs | null }
 export type GameSort = "id" | "date" | "whiteElo" | "blackElo" | "ply_count"
 export type GoMode = { t: "PlayersTime"; c: PlayersTime } | { t: "Depth"; c: number } | { t: "Time"; c: number } | { t: "Nodes"; c: number } | { t: "Infinite" }
@@ -436,6 +456,10 @@ export type PositionQueryJs = { fen: string; type_: string }
 export type PositionStats = { move: string; white: number; draw: number; black: number }
 export type Puzzle = { id: number; fen: string; moves: string; rating: number; rating_deviation: number; popularity: number; nb_plays: number }
 export type PuzzleDatabaseInfo = { title: string; description: string; puzzleCount: number; storageSize: number; path: string }
+/**
+ * Python engine configuration
+ */
+export type PythonEngineConfig = { path: string; name: string; options: { [key in string]: string } }
 export type QueryOptions<SortT> = { skipCount: boolean; page?: number | null; pageSize?: number | null; sort: SortT; direction: SortDirection }
 export type QueryResponse<T> = { data: T; count: number | null }
 export type ReportProgress = { progress: number; id: string; finished: boolean }

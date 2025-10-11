@@ -187,8 +187,12 @@ class EngineManager:
                 try:
                     await asyncio.wait_for(engine.quit(), timeout=5.0)
                 except asyncio.TimeoutError:
-                    logger.warning(f"Engine '{name}' quit timeout, killing process")
-                    await engine.close()
+                    logger.warning(f"Engine '{name}' quit timeout, terminating process")
+                    # Force terminate the process if quit() times out
+                    try:
+                        await engine.transport.close()
+                    except Exception as term_err:
+                        logger.error(f"Error terminating engine '{name}': {term_err}")
                 except Exception as e:
                     logger.error(f"Error shutting down engine '{name}': {e}")
 
