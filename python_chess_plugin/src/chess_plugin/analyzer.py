@@ -9,13 +9,15 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Any
+from typing import Any, Callable
 
 import chess
 import chess.engine
 
 from .engine_manager import EngineManager
 from .models import AnalysisResult, GoMode, Position, Score
+from .uci_parser import parse_uci_info_line, UCIInfoLine
+from .analysis_logger import AnalysisSession, PositionLogger, StreamingLogger
 
 logger = logging.getLogger(__name__)
 
@@ -34,14 +36,25 @@ class ConcurrentAnalyzer:
     engines analyzing the same position simultaneously.
     """
 
-    def __init__(self, engine_manager: EngineManager) -> None:
+    def __init__(
+        self,
+        engine_manager: EngineManager,
+        enable_logging: bool = False,
+        log_directory: str = "logs/sessions",
+    ) -> None:
         """
         Initialize analyzer.
 
         Args:
             engine_manager: Engine manager instance
+            enable_logging: Whether to enable move-by-move logging
+            log_directory: Directory for analysis logs
         """
         self.engine_manager = engine_manager
+        self.enable_logging = enable_logging
+        self.log_directory = log_directory
+        self.streaming_logger = StreamingLogger()
+        self.current_sessions: dict[str, AnalysisSession] = {}
 
     async def analyze_position(
         self,
@@ -129,23 +142,41 @@ class ConcurrentAnalyzer:
         """
         engine = await self.engine_manager.get_engine(engine_name)
 
+        # Create position logger if logging enabled
+        position_logger = None
+        if self.enable_logging and engine_name in self.current_sessions:
+            session = self.current_sessions[engine_name]
+            position_logger = session.log_position(
+                fen=board.fen(),
+                move_number=board.fullmove_number,
+            )
+
+        # Storage for info lines
+        info_lines: list[UCIInfoLine] = []
+
         # Run analysis with MultiPV
         try:
-            # Use analyse() for multi-PV analysis
-            info_dict = await engine.analyse(board, limit, multipv=multipv, info=chess.engine.INFO_ALL)
+            # Use simple analyse() method (streaming logging disabled for now to avoid async issues)
+            final_info = await engine.analyse(board, limit, multipv=multipv, info=chess.engine.INFO_ALL)
 
             # Convert to our AnalysisResult format
             results = []
 
-            # info_dict is a list when multipv > 1
-            if isinstance(info_dict, list):
-                for idx, info in enumerate(info_dict, start=1):
+            # info is a list when multipv > 1
+            if isinstance(final_info, list):
+                for idx, info in enumerate(final_info, start=1):
                     result = self._convert_info_to_result(info, board, idx)
+                    result.info_history = info_lines  # Attach full history
                     results.append(result)
             else:
                 # Single result
-                result = self._convert_info_to_result(info_dict, board, 1)
+                result = self._convert_info_to_result(final_info, board, 1)
+                result.info_history = info_lines
                 results.append(result)
+
+            # Set final analysis in logger
+            if position_logger and results:
+                position_logger.set_final_analysis(results[0].to_dict())
 
             return results
 
@@ -173,10 +204,12 @@ class ConcurrentAnalyzer:
         Returns:
             AnalysisResult object
         """
-        # Extract score
+        # Extract score and WDL
         score_obj = info.get("score")
+        wdl_obj = info.get("wdl")
+
         if score_obj:
-            score = Score.from_chess_score(score_obj, board.turn)
+            score = Score.from_chess_score(score_obj, board.turn, wdl=wdl_obj)
         else:
             score = Score()
 
@@ -272,3 +305,70 @@ class ConcurrentAnalyzer:
         logger.info("Analysis stop requested")
         # In practice, the caller should cancel the analysis task
         pass
+
+    def create_analysis_session(
+        self, engine_name: str, engine_version: str = "unknown", backend: str = "unknown"
+    ) -> AnalysisSession:
+        """
+        Create a new analysis session for an engine.
+
+        Args:
+            engine_name: Name of the engine
+            engine_version: Version of the engine
+            backend: Backend type (cuda, cpu, etc.)
+
+        Returns:
+            Created AnalysisSession
+        """
+        session = AnalysisSession(
+            log_directory=self.log_directory,
+            engine_name=engine_name,
+            engine_version=engine_version,
+            backend=backend,
+            compression=False,
+        )
+
+        self.current_sessions[engine_name] = session
+        logger.info(f"Created analysis session for {engine_name}")
+
+        return session
+
+    def save_sessions(self) -> dict[str, Any]:
+        """
+        Save all active analysis sessions.
+
+        Returns:
+            Dictionary mapping engine names to log file paths
+        """
+        saved_files = {}
+
+        for engine_name, session in self.current_sessions.items():
+            try:
+                log_path = session.save()
+                saved_files[engine_name] = str(log_path)
+                logger.info(f"Saved session for {engine_name}: {log_path}")
+            except Exception as e:
+                logger.error(f"Failed to save session for {engine_name}: {e}")
+
+        # Clear sessions after saving
+        self.current_sessions.clear()
+
+        return saved_files
+
+    def register_streaming_callback(self, callback: Callable) -> None:
+        """
+        Register a callback for real-time analysis updates.
+
+        Args:
+            callback: Function to call with analysis updates
+        """
+        self.streaming_logger.register_callback(callback)
+
+    def unregister_streaming_callback(self, callback: Callable) -> None:
+        """
+        Unregister a streaming callback.
+
+        Args:
+            callback: Callback to remove
+        """
+        self.streaming_logger.unregister_callback(callback)

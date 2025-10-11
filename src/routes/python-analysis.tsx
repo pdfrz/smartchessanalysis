@@ -36,6 +36,11 @@ interface BestMoveWithEngine extends BestMoves {
 
 const DEFAULT_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 
+// Default engine paths from engines.json configuration
+const DEFAULT_STOCKFISH_PATH = "stockfish-windows-x86-64-avx2/stockfish/stockfish-windows-x86-64-avx2.exe";
+const DEFAULT_LEELA_CUDA_PATH = "lc0-v0.32.0-windows-gpu-nvidia-cuda12/lc0.exe";
+const DEFAULT_LEELA_CPU_PATH = "lc0-v0.32.0-windows-cpu-dnnl/lc0.exe";
+
 function PythonAnalysisPage() {
   const [analyzing, setAnalyzing] = useState(false);
   const [results, setResults] = useState<BestMoveWithEngine[] | null>(null);
@@ -45,8 +50,8 @@ function PythonAnalysisPage() {
   const form = useForm({
     initialValues: {
       fen: DEFAULT_FEN,
-      stockfishPath: "",
-      leelaPath: "",
+      stockfishPath: DEFAULT_STOCKFISH_PATH,
+      leelaPath: DEFAULT_LEELA_CUDA_PATH,
       depth: 20,
     },
     validate: {
@@ -228,21 +233,61 @@ function PythonAnalysisPage() {
                 disabled={analyzing}
               />
 
-              <TextInput
-                label="Stockfish Path"
-                placeholder="C:/path/to/stockfish.exe"
-                description="Path to Stockfish engine executable"
-                {...form.getInputProps("stockfishPath")}
-                disabled={analyzing}
-              />
+              <Stack gap="xs">
+                <TextInput
+                  label="Stockfish Path"
+                  placeholder="C:/path/to/stockfish.exe"
+                  description="Default path from engines.json configuration"
+                  {...form.getInputProps("stockfishPath")}
+                  disabled={analyzing}
+                />
+                <Group gap="xs">
+                  <Button
+                    variant="subtle"
+                    size="xs"
+                    onClick={() => form.setFieldValue("stockfishPath", DEFAULT_STOCKFISH_PATH)}
+                    disabled={analyzing}
+                  >
+                    Reset to Default
+                  </Button>
+                </Group>
+              </Stack>
 
-              <TextInput
-                label="Leela Chess Zero Path (Optional)"
-                placeholder="C:/path/to/lc0.exe"
-                description="Leave empty to analyze with Stockfish only"
-                {...form.getInputProps("leelaPath")}
-                disabled={analyzing}
-              />
+              <Stack gap="xs">
+                <TextInput
+                  label="Leela Chess Zero Path (Optional)"
+                  placeholder="C:/path/to/lc0.exe"
+                  description="Default: CUDA-accelerated version (switch to CPU if needed)"
+                  {...form.getInputProps("leelaPath")}
+                  disabled={analyzing}
+                />
+                <Group gap="xs">
+                  <Button
+                    variant="subtle"
+                    size="xs"
+                    onClick={() => form.setFieldValue("leelaPath", DEFAULT_LEELA_CUDA_PATH)}
+                    disabled={analyzing}
+                  >
+                    Use CUDA Leela
+                  </Button>
+                  <Button
+                    variant="subtle"
+                    size="xs"
+                    onClick={() => form.setFieldValue("leelaPath", DEFAULT_LEELA_CPU_PATH)}
+                    disabled={analyzing}
+                  >
+                    Use CPU Leela
+                  </Button>
+                  <Button
+                    variant="subtle"
+                    size="xs"
+                    onClick={() => form.setFieldValue("leelaPath", "")}
+                    disabled={analyzing}
+                  >
+                    Clear
+                  </Button>
+                </Group>
+              </Stack>
 
               <TextInput
                 label="Search Depth"
@@ -363,12 +408,15 @@ function PythonAnalysisPage() {
                 1. Make sure the Python chess plugin is installed and the virtual environment is activated
               </Text>
               <Text size="sm">2. Enter a valid FEN position or use the starting position</Text>
-              <Text size="sm">3. Provide the path to Stockfish (required)</Text>
-              <Text size="sm">4. Optionally provide the path to Leela Chess Zero for concurrent analysis</Text>
+              <Text size="sm">3. Engine paths are pre-filled with defaults from engines.json - modify if needed</Text>
+              <Text size="sm">4. For Leela, choose between CUDA (GPU-accelerated) or CPU version</Text>
               <Text size="sm">5. Set the desired search depth (higher = deeper analysis, slower)</Text>
               <Text size="sm">6. Click "Analyze Position" to start the analysis</Text>
               <Text size="sm" fw={600} mt="xs">
                 💡 Tip: When both engines are configured, they will analyze concurrently for faster results!
+              </Text>
+              <Text size="sm" fw={600} c="blue">
+                🚀 Default paths are relative to python_chess_plugin/ directory
               </Text>
             </Stack>
           </Card>

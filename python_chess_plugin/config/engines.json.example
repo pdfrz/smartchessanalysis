@@ -1,29 +1,41 @@
 {
   "engines": {
     "stockfish": {
-      "path": "C:/path/to/stockfish.exe",
-      "name": "Stockfish 16.1",
+      "path": "stockfish-windows-x86-64-avx2/stockfish/stockfish-windows-x86-64-avx2.exe",
+      "name": "Stockfish 17.1",
       "options": {
-        "Threads": 4,
-        "Hash": 128,
+        "Threads": 6,
+        "Hash": 2048,
         "MultiPV": 1,
         "UCI_Chess960": false
       }
     },
-    "leela": {
-      "path": "C:/path/to/lc0.exe",
-      "name": "Leela Chess Zero",
+    "leela_cuda": {
+      "path": "lc0-cuda/lc0.exe",
+      "name": "Leela Chess Zero (CUDA)",
       "options": {
-        "Threads": 2,
-        "Backend": "cuda",
-        "BackendOptions": "gpu=0",
-        "NNCacheSize": "2000000"
+        "Backend": "cudnn",
+        "BackendOptions": "gpu=0,max_batch=1024",
+        "MinibatchSize": "256",
+        "Threads": "2",
+        "NNCacheSize": "2000000",
+        "WeightsFile": "lc0-cuda/weights/791556.pb.gz"
+      }
+    },
+    "leela_cpu": {
+      "path": "lc0-v0.32.0-windows-cpu-dnnl/lc0.exe",
+      "name": "Leela Chess Zero (CPU Fallback)",
+      "options": {
+        "Backend": "dnnl",
+        "Threads": "4",
+        "NNCacheSize": "1000000",
+        "WeightsFile": "lc0-v0.32.0-windows-cpu-dnnl/791556.pb.gz"
       }
     }
   },
   "analysis_profiles": {
     "fast": {
-      "description": "Quick analysis for rapid feedback",
+      "description": "Quick analysis for rapid feedback (15 depth, 1s)",
       "go_mode": {
         "t": "Depth",
         "c": 15
@@ -31,7 +43,7 @@
       "multipv": 1
     },
     "balanced": {
-      "description": "Balanced analysis for general use",
+      "description": "Balanced analysis for general use (20 depth, 5s)",
       "go_mode": {
         "t": "Depth",
         "c": 20
@@ -39,15 +51,23 @@
       "multipv": 2
     },
     "deep": {
-      "description": "Deep analysis for critical positions",
+      "description": "Deep analysis for critical positions (30 depth, 30s)",
       "go_mode": {
         "t": "Depth",
         "c": 30
       },
       "multipv": 3
     },
+    "ultra_deep": {
+      "description": "Ultra-deep analysis with CUDA acceleration (40 depth)",
+      "go_mode": {
+        "t": "Depth",
+        "c": 40
+      },
+      "multipv": 5
+    },
     "time_based": {
-      "description": "Time-limited analysis",
+      "description": "Time-limited analysis (5 seconds per position)",
       "go_mode": {
         "t": "Time",
         "c": 5000
@@ -55,10 +75,91 @@
       "multipv": 2
     }
   },
+  "gpu": {
+    "auto_detect": true,
+    "auto_optimize": true,
+    "preferred_backend": "cudnn",
+    "fallback_to_cpu": true,
+    "gpu_id": 0,
+    "_comment": "GPU Configuration Guide:",
+    "_gpu_tiers": {
+      "high_end": {
+        "description": "RTX 4090, RTX 4080, RTX 3090, RTX 3080 (8GB+ VRAM)",
+        "recommended_options": {
+          "BackendOptions": "gpu=0,max_batch=1024",
+          "MinibatchSize": "256"
+        }
+      },
+      "mid_range": {
+        "description": "RTX 4070, RTX 3070, RTX 2080 (4-8GB VRAM)",
+        "recommended_options": {
+          "BackendOptions": "gpu=0,max_batch=512",
+          "MinibatchSize": "128"
+        }
+      },
+      "low_end": {
+        "description": "GTX 1660, RTX 2060 (<4GB VRAM)",
+        "recommended_options": {
+          "BackendOptions": "gpu=0,max_batch=256",
+          "MinibatchSize": "64"
+        }
+      }
+    }
+  },
+  "logging": {
+    "enable_move_logging": true,
+    "log_directory": "logs/sessions",
+    "format": "json",
+    "compression": false,
+    "rotation_size_mb": 100,
+    "capture_info_lines": true,
+    "real_time_streaming": false,
+    "_comment": "Logging Configuration:",
+    "_options": {
+      "enable_move_logging": "Enable/disable move-by-move logging",
+      "log_directory": "Directory to store analysis logs",
+      "format": "Log format: 'json' (default), 'csv', or 'pgn'",
+      "compression": "Compress logs with gzip (saves disk space)",
+      "rotation_size_mb": "Rotate logs when they exceed this size",
+      "capture_info_lines": "Capture all UCI info lines (depth progression)",
+      "real_time_streaming": "Enable real-time streaming to UI (experimental)"
+    }
+  },
   "settings": {
     "log_level": "INFO",
     "enable_tablebase": false,
     "tablebase_path": null,
-    "default_multipv": 1
+    "default_multipv": 1,
+    "_comment": "General Settings:",
+    "_log_levels": "DEBUG, INFO, WARNING, ERROR, CRITICAL"
+  },
+  "_performance_guide": {
+    "description": "Performance expectations with CUDA acceleration",
+    "leela_nps": {
+      "cpu_dnnl": "500-2,000 nps (nodes per second)",
+      "cuda_gtx": "5,000-15,000 nps (GTX 1660, RTX 2060)",
+      "cuda_rtx": "10,000-30,000 nps (RTX 3070, RTX 4070)",
+      "cuda_high_end": "30,000-100,000 nps (RTX 3090, RTX 4090)"
+    },
+    "stockfish_nps": "500,000-2,000,000 nps (CPU-dependent)",
+    "concurrent_analysis": "Both engines run simultaneously for optimal performance",
+    "recommendation": "Use CUDA Leela for neural network analysis + Stockfish for traditional alpha-beta search"
+  },
+  "_usage_examples": {
+    "basic_analysis": {
+      "description": "Analyze a position with both engines",
+      "engines_to_load": ["stockfish", "leela_cuda"],
+      "profile": "balanced"
+    },
+    "deep_cuda_analysis": {
+      "description": "Deep analysis leveraging CUDA GPU",
+      "engines_to_load": ["leela_cuda"],
+      "profile": "ultra_deep"
+    },
+    "cpu_only_fallback": {
+      "description": "Use CPU backends when GPU unavailable",
+      "engines_to_load": ["stockfish", "leela_cpu"],
+      "profile": "balanced"
+    }
   }
 }

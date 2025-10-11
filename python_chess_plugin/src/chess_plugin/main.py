@@ -39,7 +39,8 @@ class ChessPluginService:
     def __init__(self) -> None:
         """Initialize service components."""
         self.engine_manager = EngineManager()
-        self.analyzer = ConcurrentAnalyzer(self.engine_manager)
+        # Initialize analyzer without logging for now (will be configured per-request if needed)
+        self.analyzer = ConcurrentAnalyzer(self.engine_manager, enable_logging=False)
         self.evaluator = EvaluationAggregator()
         self.bridge = Bridge()
 

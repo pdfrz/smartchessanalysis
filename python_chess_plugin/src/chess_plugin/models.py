@@ -37,13 +37,14 @@ class Score:
     wdl: tuple[int, int, int] | None = None  # Win/Draw/Loss probabilities (0-1000 each)
 
     @classmethod
-    def from_chess_score(cls, score: chess.engine.Score, turn: chess.Color) -> Score:
+    def from_chess_score(cls, score: chess.engine.Score, turn: chess.Color, wdl: chess.engine.Wdl | None = None) -> Score:
         """
         Convert python-chess Score to our Score model.
 
         Args:
             score: python-chess Score object
             turn: Current player to move (used for perspective normalization)
+            wdl: Win/Draw/Loss statistics (optional, from Leela)
 
         Returns:
             Score object with normalized values (white POV)
@@ -51,12 +52,17 @@ class Score:
         # Normalize to white's perspective
         white_score = score.white()
 
+        # Extract WDL if provided
+        wdl_tuple = None
+        if wdl is not None:
+            wdl_tuple = (wdl.wins, wdl.draws, wdl.losses)
+
         if white_score.is_mate():
             mate_in = white_score.mate()
-            return cls(value=None, mate=mate_in, wdl=None)
+            return cls(value=None, mate=mate_in, wdl=wdl_tuple)
         else:
             cp = white_score.score()
-            return cls(value=cp, mate=None, wdl=None)
+            return cls(value=cp, mate=None, wdl=wdl_tuple)
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize to dictionary for JSON-RPC."""
@@ -125,6 +131,7 @@ class AnalysisResult:
     nps: int = 0  # Nodes per second
     seldepth: int = 0  # Selective depth (maximum depth reached in search)
     time: int = 0  # Time spent analyzing (milliseconds)
+    info_history: list[Any] = field(default_factory=list)  # History of UCI info lines (for logging)
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize to dictionary for JSON-RPC."""
