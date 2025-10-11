@@ -47,7 +47,7 @@ use crate::oauth::authenticate;
 use crate::pgn::{count_pgn_games, delete_game, read_games, write_game};
 use crate::puzzle::{get_puzzle, get_puzzle_db_info};
 use crate::python_plugin::{
-    get_best_moves_python, ping_python_plugin, shutdown_python_plugin,
+    analyze_game_python, get_best_moves_python, ping_python_plugin, shutdown_python_plugin,
 };
 use crate::{
     chess::get_best_moves,
@@ -163,6 +163,7 @@ fn main() {
             get_players,
             get_puzzle_db_info,
             get_best_moves_python,
+            analyze_game_python,
             ping_python_plugin,
             shutdown_python_plugin
         ))

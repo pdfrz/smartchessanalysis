@@ -401,3 +401,42 @@ pub async fn ping_python_plugin(
 
     Ok(response.to_string())
 }
+
+/// Analyze complete chess game
+#[tauri::command]
+#[specta::specta]
+pub async fn analyze_game_python(
+    pgn: String,
+    engines: std::collections::HashMap<String, PythonEngineConfig>,
+    mode: String,
+    include_leela: bool,
+    state: tauri::State<'_, crate::AppState>,
+) -> Result<Value, Error> {
+    // Initialize plugin if not already running
+    let mut plugin_lock = state.python_plugin.lock().await;
+
+    if plugin_lock.is_none() {
+        *plugin_lock = Some(PythonPlugin::new(None).await?);
+    }
+
+    let plugin_instance = plugin_lock.as_mut().unwrap();
+
+    // Build request parameters
+    let params = serde_json::json!({
+        "pgn": pgn,
+        "engines": engines,
+        "mode": mode,
+        "include_leela": include_leela
+    });
+
+    let request = PythonRPCRequest {
+        id: "analyze_game".to_string(),
+        method: "analyze_game".to_string(),
+        params,
+    };
+
+    // Send request and get response
+    let response = plugin_instance.send_request(&request).await?;
+
+    Ok(response)
+}

@@ -13,6 +13,7 @@
 import { Route as rootRoute } from './routes/__root'
 import { Route as SettingsImport } from './routes/settings'
 import { Route as PythonAnalysisImport } from './routes/python-analysis'
+import { Route as GameAnalysisImport } from './routes/game-analysis'
 import { Route as FilesImport } from './routes/files'
 import { Route as EnginesImport } from './routes/engines'
 import { Route as AccountsImport } from './routes/accounts'
@@ -29,6 +30,11 @@ const SettingsRoute = SettingsImport.update({
 
 const PythonAnalysisRoute = PythonAnalysisImport.update({
   path: '/python-analysis',
+  getParentRoute: () => rootRoute,
+} as any)
+
+const GameAnalysisRoute = GameAnalysisImport.update({
+  path: '/game-analysis',
   getParentRoute: () => rootRoute,
 } as any)
 
@@ -82,6 +88,10 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof FilesImport
       parentRoute: typeof rootRoute
     }
+    '/game-analysis': {
+      preLoaderRoute: typeof GameAnalysisImport
+      parentRoute: typeof rootRoute
+    }
     '/python-analysis': {
       preLoaderRoute: typeof PythonAnalysisImport
       parentRoute: typeof rootRoute
@@ -108,6 +118,7 @@ export const routeTree = rootRoute.addChildren([
   AccountsRoute,
   EnginesRoute,
   FilesRoute,
+  GameAnalysisRoute,
   PythonAnalysisRoute,
   SettingsRoute,
   DatabasesDatabaseIdRoute,

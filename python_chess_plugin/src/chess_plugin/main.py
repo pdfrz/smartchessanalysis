@@ -17,6 +17,7 @@ from .analyzer import ConcurrentAnalyzer
 from .bridge import Bridge
 from .engine_manager import EngineManager
 from .evaluator import EvaluationAggregator
+from .game_analyzer import GameAnalyzer
 from .models import EngineConfig, GoMode, Position
 
 # Configure logging to stderr (stdout reserved for JSON-RPC)
@@ -42,10 +43,12 @@ class ChessPluginService:
         # Initialize analyzer without logging for now (will be configured per-request if needed)
         self.analyzer = ConcurrentAnalyzer(self.engine_manager, enable_logging=False)
         self.evaluator = EvaluationAggregator()
+        self.game_analyzer = None  # Initialized on-demand
         self.bridge = Bridge()
 
         # Register JSON-RPC methods
         self.bridge.register_method("analyze", self.handle_analyze)
+        self.bridge.register_method("analyze_game", self.handle_analyze_game)
         self.bridge.register_method("configure_engines", self.handle_configure_engines)
         self.bridge.register_method("get_loaded_engines", self.handle_get_loaded_engines)
         self.bridge.register_method("shutdown_engine", self.handle_shutdown_engine)
@@ -131,6 +134,95 @@ class ChessPluginService:
         logger.info(f"Analysis complete: {len(results)} engines, consensus={consensus_score}")
 
         return response_data
+
+    async def handle_analyze_game(self, params: dict[str, Any]) -> dict[str, Any]:
+        """
+        Handle 'analyze_game' method request - analyze complete chess game.
+
+        Expected params:
+        {
+            "pgn": "1. e4 e5 2. Nf3 Nc6...",
+            "engines": {
+                "stockfish": {"path": "...", "options": {...}},
+                "leela": {"path": "...", "options": {...}}  # optional
+            },
+            "mode": "balanced",  # or "fast", "deep", "strategic"
+            "include_leela": true  # whether to use Leela for strategic insights
+        }
+
+        Returns:
+        {
+            "headers": {"White": "Player1", "Black": "Player2", ...},
+            "result": "1-0",
+            "moves": [{move analysis}, ...],
+            "white_stats": {...},
+            "black_stats": {...},
+            "turning_points": [15, 28],
+            "wdl_progression": [[520, 430, 50], ...],
+            "strategic_summary": "..."
+        }
+        """
+        logger.info("Received analyze_game request")
+
+        # Parse parameters
+        pgn = params.get("pgn")
+        if not pgn:
+            raise ValueError("Missing 'pgn' parameter")
+
+        engines_config = params.get("engines", {})
+        mode = params.get("mode", "balanced")
+        include_leela = params.get("include_leela", False)
+
+        # Load engines if not already loaded
+        stockfish_name = None
+        leela_name = None
+
+        for engine_name, engine_data in engines_config.items():
+            if not self.engine_manager.is_loaded(engine_name):
+                logger.info(f"Loading engine '{engine_name}'")
+                config = EngineConfig.from_dict(engine_data)
+                await self.engine_manager.load_engine(engine_name, config)
+
+            # Identify which engine is which
+            engine_name_lower = engine_name.lower()
+            if "stockfish" in engine_name_lower:
+                stockfish_name = engine_name
+            elif "leela" in engine_name_lower or "lc0" in engine_name_lower:
+                leela_name = engine_name
+
+        # Default to first engine if Stockfish not explicitly named
+        if not stockfish_name and engines_config:
+            stockfish_name = list(engines_config.keys())[0]
+
+        if not stockfish_name:
+            raise ValueError("No engine configured for analysis")
+
+        # Initialize game analyzer
+        self.game_analyzer = GameAnalyzer(
+            engine_manager=self.engine_manager,
+            stockfish_name=stockfish_name,
+            leela_name=leela_name if include_leela else None,
+        )
+
+        # Analyze game
+        logger.info(f"Analyzing game: mode={mode}, include_leela={include_leela}")
+
+        try:
+            analysis = await self.game_analyzer.analyze_pgn(
+                pgn_string=pgn,
+                mode=mode,
+                include_leela=include_leela,
+            )
+
+            logger.info(
+                f"Game analysis complete: {len(analysis.moves)} moves analyzed"
+            )
+
+            return analysis.to_dict()
+
+        except Exception as e:
+            logger.error(f"Game analysis failed: {e}", exc_info=True)
+            raise ValueError(f"Game analysis error: {e}")
 
     async def handle_configure_engines(self, params: dict[str, Any]) -> dict[str, Any]:
         """
