@@ -335,5 +335,5 @@ These files contain the EPL logic but were NOT changed in this session:
 ---
 
 **Session End**: 2025-10-15 19:00 UTC
-**Changes Committed**: NO (awaiting verification)
+**Changes Committed**: YES (new branch : "test2PGN", awaiting verification)
 **Rebuild Required**: YES (for Leela default change to take effect)
