@@ -169,6 +169,10 @@ class ChessPluginService:
         if not pgn:
             raise ValueError("Missing 'pgn' parameter")
 
+        logger.info(f"PGN received: length={len(pgn)} chars")
+        logger.info(f"PGN first 150 chars: {pgn[:150]}")
+        logger.info(f"PGN last 150 chars: {pgn[-150:]}")
+
         engines_config = params.get("engines", {})
         mode = params.get("mode", "balanced")
         include_leela = params.get("include_leela", False)

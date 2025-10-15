@@ -21,8 +21,12 @@ from .models import AnalysisResult, GoMode, Position, Score
 from .move_classifier import (
     MoveClassification,
     MoveSymbol,
+    TacticalFeatures,
+    calculate_epl,
     calculate_move_statistics,
     classify_move,
+    detect_brilliant_move,
+    detect_missed_opportunity,
 )
 
 logger = logging.getLogger(__name__)
@@ -51,15 +55,31 @@ class MoveAnalysis:
     best_move_uci: str | None
     best_move_san: str | None
 
-    # Move quality
-    centipawn_loss: int
+    # Move quality (EPL-based)
+    epl: float  # Expected Points Lost (0.0 to 1.0)
+    centipawn_loss: int  # For backward compatibility
     classification: MoveClassification
     symbol: MoveSymbol
 
+    # Alternative moves (MultiPV)
+    alternative_moves: list[tuple[str, str, float]] = field(default_factory=list)  # (uci, san, epl)
+
+    # Tactical features
+    is_brilliant: bool = False
+    brilliant_reason: str = ""
+    is_missed: bool = False
+    missed_opportunity: str = ""
+    is_sacrifice: bool = False
+    is_forcing: bool = False
+    is_quiet: bool = False
+    material_delta: int = 0
+    eval_swing: int = 0
+
     # Metadata
-    analysis_depth: int
-    time_spent_ms: int
+    analysis_depth: int = 0
+    time_spent_ms: int = 0
     is_forced: bool = False
+    is_theoretical: bool = False
 
     # Leela strategic data (optional)
     leela_eval: Score | None = None
@@ -79,12 +99,29 @@ class MoveAnalysis:
             "eval_after": self.eval_after.to_dict(),
             "best_move_uci": self.best_move_uci,
             "best_move_san": self.best_move_san,
+            "epl": self.epl,
             "centipawn_loss": self.centipawn_loss,
             "classification": self.classification.value,
             "symbol": self.symbol.value,
+            "alternative_moves": [
+                {"uci": uci, "san": san, "epl": epl}
+                for uci, san, epl in self.alternative_moves
+            ],
+            "is_brilliant": self.is_brilliant,
+            "brilliant_reason": self.brilliant_reason,
+            "is_missed": self.is_missed,
+            "missed_opportunity": self.missed_opportunity,
+            "tactical_features": {
+                "is_sacrifice": self.is_sacrifice,
+                "is_forcing": self.is_forcing,
+                "is_quiet": self.is_quiet,
+                "material_delta": self.material_delta,
+                "eval_swing": self.eval_swing,
+            },
             "analysis_depth": self.analysis_depth,
             "time_spent_ms": self.time_spent_ms,
             "is_forced": self.is_forced,
+            "is_theoretical": self.is_theoretical,
             "leela_eval": self.leela_eval.to_dict() if self.leela_eval else None,
             "wdl_before": list(self.wdl_before) if self.wdl_before else None,
             "wdl_after": list(self.wdl_after) if self.wdl_after else None,
@@ -95,25 +132,37 @@ class MoveAnalysis:
 class PlayerStatistics:
     """Statistics for one player in a game."""
 
+    total_epl: float
+    avg_epl: float
     acpl: float
     accuracy: float
+    best_count: int
+    brilliant_count: int
     excellent_count: int
     good_count: int
     inaccuracy_count: int
     mistake_count: int
     blunder_count: int
+    missed_count: int
+    theoretical_count: int
     total_moves: int
 
     def to_dict(self) -> dict[str, Any]:
         """Convert to dictionary."""
         return {
+            "total_epl": self.total_epl,
+            "avg_epl": self.avg_epl,
             "acpl": self.acpl,
             "accuracy": self.accuracy,
+            "best": self.best_count,
+            "brilliant": self.brilliant_count,
             "excellent": self.excellent_count,
             "good": self.good_count,
             "inaccuracies": self.inaccuracy_count,
             "mistakes": self.mistake_count,
             "blunders": self.blunder_count,
+            "missed": self.missed_count,
+            "theoretical": self.theoretical_count,
             "total_moves": self.total_moves,
         }
 
@@ -182,11 +231,85 @@ class GameAnalyzer:
         self.stockfish_name = stockfish_name
         self.leela_name = leela_name
 
+    def _sanitize_pgn(self, pgn_string: str) -> str:
+        """
+        Sanitize PGN to ensure proper format for chess.pgn.read_game().
+
+        Handles both standard multi-line PGN and Chess.com-style single-line format.
+        Ensures there's a blank line between headers and movetext.
+
+        Args:
+            pgn_string: Raw PGN string
+
+        Returns:
+            Sanitized PGN string
+        """
+        # First, check if headers are on a single line (Chess.com format)
+        # Example: "[Event "X"] [Site "Y"] [Date "Z"] 1. e4 e5..."
+        import re
+
+        # If PGN has headers on single line, split them
+        if '[' in pgn_string and ']' in pgn_string:
+            # Replace "] [" with "]\n[" to put each header on its own line
+            pgn_string = re.sub(r'\]\s*\[', ']\n[', pgn_string)
+            # Also handle case where movetext immediately follows last header
+            # Pattern: "] 1." -> "]\n\n1."
+            pgn_string = re.sub(r'\]\s+(\d+\.)', r']\n\n\1', pgn_string)
+
+        lines = pgn_string.strip().split('\n')
+
+        logger.info(f"_sanitize_pgn: Input has {len(lines)} lines after normalization")
+        logger.info(f"_sanitize_pgn: First line: '{lines[0][:80] if lines else 'EMPTY'}'")
+        logger.info(f"_sanitize_pgn: Last line: '{lines[-1][:80] if lines else 'EMPTY'}'")
+
+        if not lines:
+            return pgn_string
+
+        # Check if this is movetext-only (no headers)
+        first_line = lines[0].strip()
+        if not first_line.startswith('['):
+            # Movetext only - return as is
+            logger.debug("PGN format: movetext only (no headers)")
+            return pgn_string.strip()
+
+        # Has headers - find where headers end
+        header_lines = []
+        movetext_start_idx = -1
+
+        for i, line in enumerate(lines):
+            stripped = line.strip()
+
+            if stripped.startswith('['):
+                # This is a header line
+                header_lines.append(line)
+            elif not stripped:
+                # Empty line - potential separator
+                continue
+            else:
+                # Non-header, non-empty line - this is movetext
+                movetext_start_idx = i
+                break
+
+        if movetext_start_idx == -1:
+            # All headers, no movetext
+            logger.warning(f"PGN has headers but no movetext. Total lines: {len(lines)}, Headers found: {len(header_lines)}")
+            logger.debug(f"Last 3 lines: {lines[-3:] if len(lines) >= 3 else lines}")
+            return pgn_string
+
+        # Get all movetext lines (from first movetext line to end)
+        movetext_lines = lines[movetext_start_idx:]
+
+        # Reconstruct: headers + blank line + movetext (preserving multi-line movetext)
+        sanitized = '\n'.join(header_lines) + '\n\n' + '\n'.join(movetext_lines)
+
+        logger.debug(f"PGN sanitized: {len(header_lines)} headers, movetext starts at line {movetext_start_idx}")
+        return sanitized
+
     async def analyze_pgn(
         self,
         pgn_string: str,
         mode: str = "balanced",
-        include_leela: bool = False,
+        include_leela: bool = True,
     ) -> GameAnalysis:
         """
         Analyze a complete game from PGN format.
@@ -204,13 +327,23 @@ class GameAnalyzer:
         """
         # Parse PGN
         try:
-            pgn_io = io.StringIO(pgn_string)
+            logger.info(f"Parsing PGN, length: {len(pgn_string)} characters")
+            logger.debug(f"PGN first 200 chars: {pgn_string[:200]}")
+
+            # Sanitize PGN to ensure proper format
+            sanitized_pgn = self._sanitize_pgn(pgn_string)
+            logger.debug(f"Sanitized PGN first 200 chars: {sanitized_pgn[:200]}")
+
+            pgn_io = io.StringIO(sanitized_pgn)
             game = chess.pgn.read_game(pgn_io)
 
             if game is None:
                 raise GameAnalysisError("Invalid PGN: Could not parse game")
 
+            logger.info(f"PGN parsed successfully")
+
         except Exception as e:
+            logger.error(f"PGN parsing failed: {e}", exc_info=True)
             raise GameAnalysisError(f"PGN parsing error: {e}")
 
         # Extract game information
@@ -221,12 +354,25 @@ class GameAnalyzer:
         board = game.board()
         moves = []
 
-        for node in game.mainline():
-            move = node.move
-            moves.append(move)
+        logger.info("Extracting moves from mainline")
+        # Use mainline_moves() which returns Move objects directly
+        moves = list(game.mainline_moves())
+
+        for i, move in enumerate(moves[:5]):  # Log first 5 moves for debugging
+            logger.debug(f"Extracted move {i+1}: {move.uci()}")
+
+        logger.info(f"Extracted {len(moves)} moves from PGN")
 
         if not moves:
-            raise GameAnalysisError("Game has no moves")
+            # Provide detailed error message
+            error_msg = "Game has no moves. "
+            if headers:
+                error_msg += f"PGN has {len(headers)} headers but no movetext. "
+            error_msg += "Please check PGN format: headers must be followed by a blank line, then movetext."
+            logger.error(error_msg)
+            logger.debug(f"Parsed game object: {game}")
+            logger.debug(f"Game mainline: {list(game.mainline())}")
+            raise GameAnalysisError(error_msg)
 
         # Analyze game
         return await self.analyze_game(
@@ -245,7 +391,7 @@ class GameAnalyzer:
         result: str = "*",
         starting_fen: str = chess.STARTING_FEN,
         mode: str = "balanced",
-        include_leela: bool = False,
+        include_leela: bool = True,
     ) -> GameAnalysis:
         """
         Analyze a game from a list of moves.
@@ -348,12 +494,13 @@ class GameAnalyzer:
         depth: int,
         include_leela: bool,
     ) -> MoveAnalysis:
-        """Analyze a single position and the move played."""
+        """Analyze a single position and the move played with EPL-based classification."""
         import time
 
         start_time = time.time()
 
         fen_before = board.fen()
+        side_to_move_is_white = board.turn == chess.WHITE
 
         # Check if move is forced (only legal move)
         legal_moves = list(board.legal_moves)
@@ -362,20 +509,34 @@ class GameAnalyzer:
         # Get Stockfish engine
         stockfish = await self.engine_manager.get_engine(self.stockfish_name)
 
-        # Analyze position before the move
+        # Analyze position before the move with MultiPV=3 for alternative moves
         limit = chess.engine.Limit(depth=depth)
-        before_info = await stockfish.analyse(
-            board, limit, info=chess.engine.INFO_ALL
+        multipv = min(3, len(legal_moves))  # Don't request more PVs than legal moves
+
+        # Get MultiPV analysis
+        before_infos = await stockfish.analyse(
+            board, limit, multipv=multipv, info=chess.engine.INFO_ALL
         )
 
+        # Handle both single result and list of results
+        if not isinstance(before_infos, list):
+            before_infos = [before_infos]
+
+        # Get best move evaluation (first PV line)
+        best_info = before_infos[0]
         eval_before = Score.from_chess_score(
-            before_info["score"], board.turn, wdl=before_info.get("wdl")
+            best_info["score"], board.turn, wdl=best_info.get("wdl")
         )
+        eval_before_cp = eval_before.value or 0
 
         # Get best move
-        best_pv = before_info.get("pv", [])
+        best_pv = best_info.get("pv", [])
         best_move_uci = best_pv[0].uci() if best_pv else None
         best_move_san = board.san(best_pv[0]) if best_pv else None
+
+        # Detect if played move is in the alternatives
+        played_move_uci = move.uci()
+        is_best_move = played_move_uci == best_move_uci
 
         # Make the move temporarily to get eval after
         board.push(move)
@@ -385,16 +546,93 @@ class GameAnalyzer:
         eval_after = Score.from_chess_score(
             after_info["score"], board.turn, wdl=after_info.get("wdl")
         )
+        eval_after_cp = -(eval_after.value or 0)  # Flip perspective
         fen_after = board.fen()
 
         # Undo the move
         board.pop()
 
-        # Calculate centipawn loss
+        # Calculate EPL (Expected Points Lost)
+        epl = calculate_epl(eval_before_cp, eval_after_cp, side_to_move_is_white)
+
+        # Calculate centipawn loss for backward compatibility
         cp_loss = self._calculate_cp_loss(eval_before, eval_after, player)
 
-        # Classify move
-        classification, symbol = classify_move(cp_loss, is_forced=is_forced)
+        # Detect tactical features
+        is_check = board.is_check()
+        is_capture = board.is_capture(move)
+
+        # Calculate material delta (approximation based on evaluation change)
+        eval_swing = abs(eval_after_cp - eval_before_cp)
+        material_delta = eval_after_cp - eval_before_cp
+
+        # Determine if move is sacrifice (material loss with eval improvement/maintenance)
+        is_sacrifice = material_delta < -100 and eval_after_cp >= eval_before_cp - 50
+
+        # Forcing move: check, capture, or creates threat
+        is_forcing = is_check or is_capture
+
+        # Quiet move: not forcing but strong
+        is_quiet = not is_forcing and epl < 0.02
+
+        tactical_features = TacticalFeatures(
+            is_sacrifice=is_sacrifice,
+            is_forcing=is_forcing,
+            is_quiet=is_quiet,
+            material_delta=material_delta,
+            eval_swing=eval_swing,
+        )
+
+        # Build alternative moves list with EPL
+        alternative_moves = []
+        alternative_moves_for_detection = []  # (move_uci, epl)
+
+        for idx, info in enumerate(before_infos):
+            pv = info.get("pv", [])
+            if not pv:
+                continue
+
+            alt_move = pv[0]
+            alt_uci = alt_move.uci()
+            alt_san = board.san(alt_move)
+
+            # Calculate EPL for this alternative
+            alt_score = Score.from_chess_score(info["score"], board.turn, wdl=info.get("wdl"))
+            alt_eval_cp = alt_score.value or 0
+
+            # EPL for alternative: difference from best move
+            alt_epl = calculate_epl(eval_before_cp, alt_eval_cp, side_to_move_is_white)
+
+            alternative_moves.append((alt_uci, alt_san, alt_epl))
+            alternative_moves_for_detection.append((alt_uci, alt_epl))
+
+        # Classify move with EPL and tactical features
+        classification, symbol = classify_move(
+            epl=epl,
+            is_forced=is_forced,
+            is_theoretical=False,  # TODO: Add opening book detection
+            tactical_features=tactical_features,
+            alternative_moves=alternative_moves_for_detection,
+        )
+
+        # Detect Brilliant move
+        is_brilliant = False
+        brilliant_reason = ""
+        if classification == MoveClassification.BRILLIANT:
+            is_brilliant = True
+            _, brilliant_reason = detect_brilliant_move(
+                epl, tactical_features, alternative_moves_for_detection
+            )
+
+        # Detect Missed opportunity
+        is_missed = False
+        missed_opportunity = ""
+        if not is_best_move and epl > 0.15:
+            is_missed, missed_move_uci, missed_epl = detect_missed_opportunity(
+                played_move_uci, epl, alternative_moves_for_detection, threshold=0.15
+            )
+            if is_missed and best_move_san:
+                missed_opportunity = f"Missed {best_move_san} (EPL: {missed_epl:.3f})"
 
         # Get Leela analysis if requested
         leela_eval = None
@@ -404,8 +642,11 @@ class GameAnalyzer:
         if include_leela and self.leela_name:
             try:
                 leela = await self.engine_manager.get_engine(self.leela_name)
+                # Use lower depth for Leela (neural network, slower)
+                # Depth 10-13 is sufficient for positional eval
+                leela_depth = max(10, depth - 8)
                 leela_info = await leela.analyse(
-                    board, chess.engine.Limit(depth=depth - 5), info=chess.engine.INFO_ALL
+                    board, chess.engine.Limit(depth=leela_depth), info=chess.engine.INFO_ALL
                 )
                 leela_eval = Score.from_chess_score(
                     leela_info["score"], board.turn, wdl=leela_info.get("wdl")
@@ -413,6 +654,16 @@ class GameAnalyzer:
                 if "wdl" in leela_info:
                     wdl_obj = leela_info["wdl"]
                     wdl_before = (wdl_obj.wins, wdl_obj.draws, wdl_obj.losses)
+
+                    # Get WDL after move
+                    board.push(move)
+                    leela_after_info = await leela.analyse(
+                        board, chess.engine.Limit(depth=leela_depth), info=chess.engine.INFO_ALL
+                    )
+                    if "wdl" in leela_after_info:
+                        wdl_obj_after = leela_after_info["wdl"]
+                        wdl_after = (wdl_obj_after.wins, wdl_obj_after.draws, wdl_obj_after.losses)
+                    board.pop()
             except Exception as e:
                 logger.warning(f"Leela analysis failed for move {move_number}: {e}")
 
@@ -429,12 +680,24 @@ class GameAnalyzer:
             eval_after=eval_after,
             best_move_uci=best_move_uci,
             best_move_san=best_move_san,
+            epl=epl,
             centipawn_loss=cp_loss,
             classification=classification,
             symbol=symbol,
+            alternative_moves=alternative_moves,
+            is_brilliant=is_brilliant,
+            brilliant_reason=brilliant_reason,
+            is_missed=is_missed,
+            missed_opportunity=missed_opportunity,
+            is_sacrifice=is_sacrifice,
+            is_forcing=is_forcing,
+            is_quiet=is_quiet,
+            material_delta=material_delta,
+            eval_swing=eval_swing,
             analysis_depth=depth,
             time_spent_ms=time_spent,
             is_forced=is_forced,
+            is_theoretical=False,
             leela_eval=leela_eval,
             wdl_before=wdl_before,
             wdl_after=wdl_after,
@@ -500,32 +763,44 @@ class GameAnalyzer:
     def _calculate_player_stats(
         self, moves: list[MoveAnalysis]
     ) -> PlayerStatistics:
-        """Calculate statistics for a player's moves."""
+        """Calculate statistics for a player's moves using EPL."""
         if not moves:
             return PlayerStatistics(
+                total_epl=0.0,
+                avg_epl=0.0,
                 acpl=0.0,
                 accuracy=100.0,
+                best_count=0,
+                brilliant_count=0,
                 excellent_count=0,
                 good_count=0,
                 inaccuracy_count=0,
                 mistake_count=0,
                 blunder_count=0,
+                missed_count=0,
+                theoretical_count=0,
                 total_moves=0,
             )
 
         classifications = [m.classification for m in moves]
-        cp_losses = [m.centipawn_loss for m in moves]
+        epls = [m.epl for m in moves]
 
-        stats_dict = calculate_move_statistics(classifications, cp_losses)
+        stats_dict = calculate_move_statistics(classifications, epls)
 
         return PlayerStatistics(
+            total_epl=stats_dict["total_epl"],
+            avg_epl=stats_dict["avg_epl"],
             acpl=stats_dict["acpl"],
             accuracy=stats_dict["accuracy"],
+            best_count=stats_dict["best_count"],
+            brilliant_count=stats_dict["brilliant_count"],
             excellent_count=stats_dict["excellent_count"],
             good_count=stats_dict["good_count"],
             inaccuracy_count=stats_dict["inaccuracy_count"],
             mistake_count=stats_dict["mistake_count"],
             blunder_count=stats_dict["blunder_count"],
+            missed_count=stats_dict["missed_count"],
+            theoretical_count=stats_dict["theoretical_count"],
             total_moves=stats_dict["total_moves"],
         )
 
@@ -571,12 +846,12 @@ class GameAnalyzer:
     def _get_depth_for_mode(self, mode: str) -> int:
         """Get analysis depth based on mode."""
         depth_map = {
-            "fast": 18,
-            "balanced": 22,
-            "deep": 26,
-            "strategic": 20,
+            "fast": 15,      # Reduced from 18 - ~30-60s for full game
+            "balanced": 18,  # Reduced from 22 - ~2-3min for full game
+            "deep": 22,      # Reduced from 26 - ~5-8min for full game
+            "strategic": 18, # Reduced from 20 - focuses on Leela depth
         }
-        return depth_map.get(mode, 22)
+        return depth_map.get(mode, 18)
 
     def _generate_strategic_summary(self, analysis: GameAnalysis) -> str:
         """Generate strategic summary from game analysis."""

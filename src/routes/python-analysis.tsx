@@ -43,6 +43,7 @@ const DEFAULT_LEELA_PATH = "D:\\chesstest\\lc0-v0.32.0-windows-gpu-nvidia-cuda12
 function PythonAnalysisPage() {
   const [analyzing, setAnalyzing] = useState(false);
   const [results, setResults] = useState<BestMoveWithEngine[] | null>(null);
+  const [gameAnalysis, setGameAnalysis] = useState<any | null>(null); // For game analysis results
   const [error, setError] = useState<string | null>(null);
   const [pluginStatus, setPluginStatus] = useState<"unknown" | "ready" | "error">("unknown");
 
@@ -54,12 +55,27 @@ function PythonAnalysisPage() {
     validate: {
       fen: (value) => {
         if (!value || value.trim() === "") {
-          return "FEN is required";
+          return "FEN or PGN is required";
         }
-        // Basic FEN validation (should have 6 parts)
-        const parts = value.trim().split(/\s+/);
+        // Allow either FEN or PGN format
+        // PGN typically contains move notation or headers like [Event ...]
+        const trimmed = value.trim();
+
+        // Check if it's PGN (contains PGN headers or move sequences)
+        const isPGN = trimmed.includes("[Event") ||
+                      trimmed.includes("[Site") ||
+                      trimmed.includes("1.") ||
+                      /\d+\.\s*[a-h][1-8]/.test(trimmed);
+
+        if (isPGN) {
+          // Valid PGN
+          return null;
+        }
+
+        // Otherwise validate as FEN
+        const parts = trimmed.split(/\s+/);
         if (parts.length < 4) {
-          return "Invalid FEN format";
+          return "Invalid FEN format (or provide complete PGN)";
         }
         return null;
       },
@@ -95,11 +111,114 @@ function PythonAnalysisPage() {
     setAnalyzing(true);
     setError(null);
     setResults(null);
+    setGameAnalysis(null);
 
     try {
-      // Analyze with both Stockfish and Leela concurrently
-      // Stockfish uses depth, Leela uses nodes (better for neural network engines)
-      const leelaNodes = Number(values.depth) * 800; // Approximate conversion: depth 20 = 16000 nodes
+      const trimmed = values.fen.trim();
+
+      console.log("=== ANALYSIS DEBUG ===");
+      console.log("Input length:", trimmed.length);
+      console.log("First 100 chars:", trimmed.substring(0, 100));
+      console.log("Contains [Event:", trimmed.includes("[Event"));
+      console.log("Contains [Site:", trimmed.includes("[Site"));
+      console.log("Contains '1.':", trimmed.includes("1."));
+
+      // Check if input is PGN - must have move notation
+      const hasPGNHeaders = trimmed.includes("[Event") || trimmed.includes("[Site") || trimmed.includes("[White") || trimmed.includes("[Black");
+      const hasMoveNotation = /\d+\.\s*[a-hNBRQKO]/.test(trimmed); // Matches "1. e4" or "1.e4" (space optional!)
+      const moveNumbers = (trimmed.match(/\d+\./g) || []).length;
+      const hasMultipleMoves = moveNumbers >= 2; // At least 2 move numbers
+      const hasMoveSequence = /\d+\.\s*\S+\s+\S+/.test(trimmed); // Matches "1. e4 e5" or "1.e4 e5"
+
+      const isPGN = hasPGNHeaders || hasMultipleMoves || hasMoveSequence;
+
+      console.log("isPGN:", isPGN);
+      console.log("  hasPGNHeaders:", hasPGNHeaders);
+      console.log("  hasMoveNotation:", hasMoveNotation);
+      console.log("  hasMultipleMoves:", hasMultipleMoves);
+
+      if (isPGN) {
+        console.log("=== RUNNING GAME ANALYSIS ===");
+        // Detected PGN - run game analysis
+        notifications.show({
+          title: "PGN Detected - Running Game Analysis",
+          message: "Analyzing complete game with EPL-based move classification...",
+          color: "blue",
+        });
+
+        const gameEngines: Record<string, any> = {
+          stockfish: {
+            path: DEFAULT_STOCKFISH_PATH,
+            name: "Stockfish 17",
+            options: {
+              Threads: "4",
+              Hash: "1024",
+            },
+          },
+        };
+
+        const result = await commands.analyzeGamePython(
+          trimmed,
+          gameEngines,
+          "balanced",
+          false
+        );
+
+        if (result.status === "error") {
+          throw new Error(result.error || "Game analysis failed");
+        }
+
+        console.log("=== GAME ANALYSIS RESPONSE ===");
+        console.log("result.status:", result.status);
+        console.log("result.data type:", typeof result.data);
+        console.log("result.data value:", result.data);
+        console.log("result.error:", result.error);
+
+        if (!result.data) {
+          throw new Error("No game analysis data returned");
+        }
+
+        // Parse JSON response - handle both string and object
+        let analysisData;
+        try {
+          if (typeof result.data === 'string') {
+            console.log("Parsing result.data as JSON string");
+            analysisData = JSON.parse(result.data);
+          } else if (typeof result.data === 'object') {
+            console.log("result.data is already an object");
+            analysisData = result.data;
+          } else {
+            throw new Error(`Unexpected result.data type: ${typeof result.data}`);
+          }
+
+          console.log("Parsed game analysis:", {
+            moveCount: analysisData.moves?.length,
+            whiteAccuracy: analysisData.white_stats?.accuracy,
+            blackAccuracy: analysisData.black_stats?.accuracy,
+            firstMove: analysisData.moves?.[0]
+          });
+
+          setGameAnalysis(analysisData);
+        } catch (parseError) {
+          console.error("Failed to parse game analysis:", parseError);
+          console.error("result.data raw:", result.data);
+          throw new Error(`Failed to parse game analysis: ${parseError}`);
+        }
+
+        notifications.show({
+          title: "Game Analysis Complete!",
+          message: `Analyzed ${analysisData.moves?.length || 0} moves with EPL classification`,
+          color: "green",
+          icon: <IconCheck size="1.1rem" />,
+        });
+
+        setAnalyzing(false);
+        return;
+      }
+
+      console.log("=== RUNNING POSITION ANALYSIS ===");
+      // Position analysis for FEN
+      const leelaNodes = Number(values.depth) * 800;
 
       const [stockfishResult, leelaResult] = await Promise.all([
         commands.getBestMovesPython(
@@ -128,7 +247,6 @@ function PythonAnalysisPage() {
 
       let allResults: BestMoveWithEngine[] = [];
 
-      // Process Stockfish results
       if (stockfishResult.status === "ok" && stockfishResult.data) {
         const stockfishMoves = stockfishResult.data.map(move => ({
           ...move,
@@ -140,7 +258,6 @@ function PythonAnalysisPage() {
         throw new Error(error);
       }
 
-      // Process Leela results
       if (leelaResult.status === "ok" && leelaResult.data) {
         const leelaMoves = leelaResult.data.map(move => ({
           ...move,
@@ -148,7 +265,6 @@ function PythonAnalysisPage() {
         }));
         allResults = [...allResults, ...leelaMoves];
       }
-      // Don't fail if Leela fails, just continue with Stockfish results
 
       setResults(allResults);
       notifications.show({
@@ -218,8 +334,9 @@ function PythonAnalysisPage() {
           <form onSubmit={form.onSubmit(handleAnalyze)}>
             <Stack gap="md">
               <TextInput
-                label="FEN Position"
-                placeholder="Enter FEN notation"
+                label="FEN Position or PGN Game"
+                placeholder="Enter FEN notation or paste complete PGN"
+                description="Enter a FEN for position analysis, or paste a complete PGN for game analysis"
                 {...form.getInputProps("fen")}
                 disabled={analyzing}
               />
@@ -347,22 +464,103 @@ function PythonAnalysisPage() {
           </Card>
         )}
 
+        {/* Game Analysis Results */}
+        {gameAnalysis && (
+          <Card shadow="sm" padding="lg" radius="md" withBorder>
+            <Stack gap="md">
+              <Title order={3}>
+                Game Analysis: {gameAnalysis.headers?.White || "White"} vs {gameAnalysis.headers?.Black || "Black"}
+              </Title>
+
+              <Divider />
+
+              {/* Player Statistics */}
+              <Group grow>
+                <Card padding="md" radius="sm" withBorder>
+                  <Stack gap="xs">
+                    <Text fw={600}>{gameAnalysis.headers?.White || "White"}</Text>
+                    <Badge size="lg" color="blue">{gameAnalysis.white_stats?.accuracy?.toFixed(1) || 0}% Accuracy</Badge>
+                    <Text size="sm" c="dimmed">ACPL: {gameAnalysis.white_stats?.acpl?.toFixed(1) || 0}</Text>
+                    <Text size="sm" c="dimmed">EPL: {gameAnalysis.white_stats?.avg_epl?.toFixed(3) || 0}</Text>
+                    <Group gap="xs">
+                      <Badge size="xs" color="violet">{gameAnalysis.white_stats?.brilliant || 0} Brilliant</Badge>
+                      <Badge size="xs" color="teal">{gameAnalysis.white_stats?.excellent || 0} Excellent</Badge>
+                      <Badge size="xs" color="yellow">{gameAnalysis.white_stats?.inaccuracies || 0} Inaccuracies</Badge>
+                      <Badge size="xs" color="red">{gameAnalysis.white_stats?.blunders || 0} Blunders</Badge>
+                    </Group>
+                  </Stack>
+                </Card>
+
+                <Card padding="md" radius="sm" withBorder>
+                  <Stack gap="xs">
+                    <Text fw={600}>{gameAnalysis.headers?.Black || "Black"}</Text>
+                    <Badge size="lg" color="gray">{gameAnalysis.black_stats?.accuracy?.toFixed(1) || 0}% Accuracy</Badge>
+                    <Text size="sm" c="dimmed">ACPL: {gameAnalysis.black_stats?.acpl?.toFixed(1) || 0}</Text>
+                    <Text size="sm" c="dimmed">EPL: {gameAnalysis.black_stats?.avg_epl?.toFixed(3) || 0}</Text>
+                    <Group gap="xs">
+                      <Badge size="xs" color="violet">{gameAnalysis.black_stats?.brilliant || 0} Brilliant</Badge>
+                      <Badge size="xs" color="teal">{gameAnalysis.black_stats?.excellent || 0} Excellent</Badge>
+                      <Badge size="xs" color="yellow">{gameAnalysis.black_stats?.inaccuracies || 0} Inaccuracies</Badge>
+                      <Badge size="xs" color="red">{gameAnalysis.black_stats?.blunders || 0} Blunders</Badge>
+                    </Group>
+                  </Stack>
+                </Card>
+              </Group>
+
+              <Divider />
+
+              {/* Move-by-Move List */}
+              <Title order={4}>Move-by-Move Analysis ({gameAnalysis.moves?.length || 0} moves)</Title>
+
+              <Stack gap="xs">
+                {(gameAnalysis.moves || []).map((move: any, idx: number) => (
+                  <Card key={idx} padding="sm" radius="sm" withBorder>
+                    <Group justify="space-between">
+                      <Group gap="md">
+                        <Badge size="md" color={move.player === "white" ? "gray" : "dark"}>
+                          {move.move_number}. {move.move_san}
+                        </Badge>
+                        <Badge size="md" color={move.classification === "brilliant" ? "violet" : move.classification === "blunder" ? "red" : "blue"}>
+                          {move.symbol} {move.classification?.toUpperCase()}
+                        </Badge>
+                        <Text size="xs" c="dimmed">EPL: {move.epl?.toFixed(3) || 0}</Text>
+                      </Group>
+                    </Group>
+                    {move.is_brilliant && <Text size="xs" c="violet" mt="xs">⭐ Brilliant! {move.brilliant_reason}</Text>}
+                    {move.is_missed && <Text size="xs" c="pink" mt="xs">⚠️ Missed: {move.missed_opportunity}</Text>}
+                    {move.best_move_san && move.best_move_san !== move.move_san && (
+                      <Text size="xs" c="dimmed" mt="xs">Best: {move.best_move_san}</Text>
+                    )}
+                  </Card>
+                ))}
+              </Stack>
+
+              <Alert color="blue">
+                ✅ Complete game analysis with EPL-based move classification! Each move is analyzed and classified as Best, Brilliant, Excellent, Good, Inaccuracy, Mistake, or Blunder.
+              </Alert>
+            </Stack>
+          </Card>
+        )}
+
         {/* Instructions */}
-        {!results && !analyzing && !error && (
+        {!results && !gameAnalysis && !analyzing && !error && (
           <Card shadow="sm" padding="lg" radius="md" withBorder>
             <Stack gap="sm">
               <Title order={4}>How to Use</Title>
               <Text size="sm">
                 1. Make sure the Python chess plugin is installed and the virtual environment is activated
               </Text>
-              <Text size="sm">2. Enter a valid FEN position or use the starting position</Text>
+              <Text size="sm">2. Enter a valid FEN position or paste a complete PGN game</Text>
               <Text size="sm">3. Set the desired search depth (higher = deeper analysis, slower)</Text>
               <Text size="sm">4. Click "Analyze Position" to start the analysis</Text>
               <Text size="sm" fw={600} mt="xs">
                 💡 Both Stockfish and Leela Chess Zero are preconfigured and will analyze concurrently for maximum performance!
               </Text>
               <Text size="sm" fw={600} c="blue">
-                🚀 No manual engine configuration needed - everything is ready to go!
+                🚀 PGN Detection: Paste a complete PGN game to automatically run game analysis with EPL-based move classification!
+              </Text>
+              <Text size="sm" fw={600} c="violet">
+                ✨ New: EPL-based move classification with Brilliant move detection!
               </Text>
             </Stack>
           </Card>

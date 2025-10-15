@@ -45,22 +45,42 @@ interface MoveAnalysis {
   eval_after: any;
   best_move_uci: string | null;
   best_move_san: string | null;
+  epl: number;
   centipawn_loss: number;
   classification: string;
   symbol: string;
+  alternative_moves: Array<{uci: string; san: string; epl: number}>;
+  is_brilliant: boolean;
+  brilliant_reason: string;
+  is_missed: boolean;
+  missed_opportunity: string;
+  tactical_features: {
+    is_sacrifice: boolean;
+    is_forcing: boolean;
+    is_quiet: boolean;
+    material_delta: number;
+    eval_swing: number;
+  };
   analysis_depth: number;
   time_spent_ms: number;
   is_forced: boolean;
+  is_theoretical: boolean;
 }
 
 interface PlayerStats {
+  total_epl: number;
+  avg_epl: number;
   acpl: number;
   accuracy: number;
+  best: number;
+  brilliant: number;
   excellent: number;
   good: number;
   inaccuracies: number;
   mistakes: number;
   blunders: number;
+  missed: number;
+  theoretical: number;
   total_moves: number;
 }
 
@@ -91,10 +111,10 @@ const SAMPLE_PGN = `[Event "Casual Game"]
 18. Rae1 Be6 19. Bxe6 fxe6 20. Rxe6 Qd5 21. Qxd5 Nxd5
 22. R1e5 Nf4 23. Re7 Rf7 24. Rxf7 1-0`;
 
-// Default engine paths from config
+// Default engine paths from config - use absolute paths
 const DEFAULT_STOCKFISH_PATH =
-  "stockfish-windows-x86-64-avx2/stockfish/stockfish-windows-x86-64-avx2.exe";
-const DEFAULT_LEELA_CUDA_PATH = "lc0-v0.32.0-windows-gpu-nvidia-cuda12/lc0.exe";
+  "D:\\chesstest\\stockfish-windows-x86-64-avx2\\stockfish\\stockfish-windows-x86-64-avx2.exe";
+const DEFAULT_LEELA_CUDA_PATH = "D:\\chesstest\\lc0-v0.32.0-windows-gpu-nvidia-cuda12\\lc0.exe";
 
 function GameAnalysisPage() {
   const [analyzing, setAnalyzing] = useState(false);
@@ -106,7 +126,7 @@ function GameAnalysisPage() {
     initialValues: {
       pgn: "",
       mode: "balanced",
-      includeLeelaStrategic: false,
+      includeLeelaStrategic: true,  // Changed to TRUE - Leela enabled by default
       stockfishPath: DEFAULT_STOCKFISH_PATH,
       leelaPath: DEFAULT_LEELA_CUDA_PATH,
     },
@@ -115,9 +135,17 @@ function GameAnalysisPage() {
         if (!value || value.trim() === "") {
           return "PGN is required";
         }
-        // Basic PGN validation
-        if (!value.includes("1.") && !value.includes("1...")) {
-          return "Invalid PGN format - no moves found";
+        const trimmed = value.trim();
+
+        // Check if it's PGN (contains PGN headers or move sequences)
+        const isPGN = trimmed.includes("[Event") ||
+                      trimmed.includes("[Site") ||
+                      trimmed.includes("1.") ||
+                      trimmed.includes("1...") ||
+                      /\d+\.\s*[a-h][1-8]/.test(trimmed);
+
+        if (!isPGN) {
+          return "Invalid PGN format - no moves or headers found";
         }
         return null;
       },
@@ -188,7 +216,17 @@ function GameAnalysisPage() {
         throw new Error("No analysis data returned");
       }
 
-      const analysisData = result.data as GameAnalysisResult;
+      // Parse the JSON string response
+      // Note: TypeScript bindings may not be up-to-date, but data is guaranteed to exist after the check above
+      const dataString = result.data as any as string;
+      const analysisData: GameAnalysisResult = JSON.parse(dataString);
+
+      console.log("Game analysis received:", {
+        moveCount: analysisData.moves?.length,
+        whiteAccuracy: analysisData.white_stats?.accuracy,
+        blackAccuracy: analysisData.black_stats?.accuracy,
+        sampleMove: analysisData.moves?.[0]
+      });
 
       setProgress(100);
       setAnalysis(analysisData);
@@ -215,11 +253,15 @@ function GameAnalysisPage() {
 
   const getClassificationColor = (classification: string) => {
     const colorMap: Record<string, string> = {
+      best: "blue",
+      brilliant: "violet",
       excellent: "teal",
       good: "green",
       inaccuracy: "yellow",
       mistake: "orange",
       blunder: "red",
+      missed: "pink",
+      theoretical: "cyan",
       forced: "gray",
     };
     return colorMap[classification] || "gray";
@@ -231,6 +273,22 @@ function GameAnalysisPage() {
     if (accuracy >= 75) return "yellow";
     if (accuracy >= 60) return "orange";
     return "red";
+  };
+
+  const formatEval = (evalData: any) => {
+    if (!evalData || !evalData.value) return "0.00";
+
+    if (evalData.value.Mate !== undefined) {
+      const mate = evalData.value.Mate;
+      return mate > 0 ? `M${mate}` : `M${-mate}`;
+    }
+
+    if (evalData.value.Cp !== undefined) {
+      const cp = evalData.value.Cp / 100;
+      return cp > 0 ? `+${cp.toFixed(2)}` : cp.toFixed(2);
+    }
+
+    return "0.00";
   };
 
   return (
@@ -280,14 +338,14 @@ function GameAnalysisPage() {
 
               <Select
                 label="Analysis Mode"
-                description="Depth and speed trade-off"
+                description="Depth and speed trade-off (times for 70-move game)"
                 data={[
-                  { value: "fast", label: "Fast (Depth 18, ~30-60s)" },
-                  { value: "balanced", label: "Balanced (Depth 22, ~2-4min)" },
-                  { value: "deep", label: "Deep (Depth 26, ~8-15min)" },
+                  { value: "fast", label: "Fast (Depth 15, ~1-2min)" },
+                  { value: "balanced", label: "Balanced (Depth 18, ~3-5min)" },
+                  { value: "deep", label: "Deep (Depth 22, ~8-12min)" },
                   {
                     value: "strategic",
-                    label: "Strategic Focus (Leela-heavy, ~10-20min)",
+                    label: "Strategic Focus (Leela-heavy, Depth 18)",
                   },
                 ]}
                 {...form.getInputProps("mode")}
@@ -296,7 +354,7 @@ function GameAnalysisPage() {
 
               <Switch
                 label="Include Leela Strategic Analysis"
-                description="Add positional insights and WDL progression (slower but more comprehensive)"
+                description="Adds positional insights and WDL progression (enabled by default, uncheck to use Stockfish only for faster analysis)"
                 {...form.getInputProps("includeLeelaStrategic")}
                 disabled={analyzing}
               />
@@ -306,7 +364,7 @@ function GameAnalysisPage() {
               <Title order={4}>Engine Paths</Title>
 
               <Text size="sm" c="dimmed">
-                Paths are relative to python_chess_plugin directory
+                Use absolute paths to engine executables
               </Text>
 
               <Group grow>
@@ -418,6 +476,12 @@ function GameAnalysisPage() {
                   </Group>
 
                   <Group gap="sm">
+                    <Badge color="blue" variant="light">
+                      {analysis.white_stats.best} Best
+                    </Badge>
+                    <Badge color="violet" variant="light">
+                      {analysis.white_stats.brilliant} Brilliant
+                    </Badge>
                     <Badge color="teal" variant="light">
                       {analysis.white_stats.excellent} Excellent
                     </Badge>
@@ -433,6 +497,11 @@ function GameAnalysisPage() {
                     <Badge color="red" variant="light">
                       {analysis.white_stats.blunders} Blunders
                     </Badge>
+                    {analysis.white_stats.missed > 0 && (
+                      <Badge color="pink" variant="light">
+                        {analysis.white_stats.missed} Missed
+                      </Badge>
+                    )}
                   </Group>
                 </div>
 
@@ -458,6 +527,12 @@ function GameAnalysisPage() {
                   </Group>
 
                   <Group gap="sm">
+                    <Badge color="blue" variant="light">
+                      {analysis.black_stats.best} Best
+                    </Badge>
+                    <Badge color="violet" variant="light">
+                      {analysis.black_stats.brilliant} Brilliant
+                    </Badge>
                     <Badge color="teal" variant="light">
                       {analysis.black_stats.excellent} Excellent
                     </Badge>
@@ -473,6 +548,11 @@ function GameAnalysisPage() {
                     <Badge color="red" variant="light">
                       {analysis.black_stats.blunders} Blunders
                     </Badge>
+                    {analysis.black_stats.missed > 0 && (
+                      <Badge color="pink" variant="light">
+                        {analysis.black_stats.missed} Missed
+                      </Badge>
+                    )}
                   </Group>
                 </div>
 
@@ -512,16 +592,100 @@ function GameAnalysisPage() {
               </Stack>
             </Card>
 
-            {/* Move-by-Move Table (TODO: Implement) */}
+            {/* Move-by-Move Table */}
             <Card shadow="sm" padding="lg" radius="md" withBorder>
               <Title order={4} mb="md">
-                Move-by-Move Analysis
+                Move-by-Move Analysis ({analysis.moves.length} moves)
               </Title>
-              <Text c="dimmed" size="sm">
-                Detailed move table will be displayed here once analysis is
-                complete.
-              </Text>
-              {/* TODO: Add comprehensive move table component */}
+
+              <Stack gap="xs">
+                {analysis.moves.map((move, idx) => (
+                  <Card key={idx} padding="sm" radius="sm" withBorder>
+                    <Group justify="space-between" align="flex-start">
+                      {/* Move Info */}
+                      <Group gap="md">
+                        <Badge size="lg" variant="filled" color={move.player === "white" ? "gray" : "dark"}>
+                          {move.move_number}. {move.move_san}
+                        </Badge>
+
+                        <Badge
+                          size="lg"
+                          color={getClassificationColor(move.classification)}
+                          variant={move.classification === "brilliant" ? "filled" : "light"}
+                        >
+                          {move.symbol && `${move.symbol} `}
+                          {move.classification.toUpperCase()}
+                        </Badge>
+
+                        <Badge size="md" variant="outline">
+                          EPL: {move.epl.toFixed(3)}
+                        </Badge>
+                      </Group>
+
+                      {/* Evaluation Change */}
+                      <Group gap="sm">
+                        <Text size="xs" c="dimmed">
+                          Eval: {formatEval(move.eval_before)} → {formatEval(move.eval_after)}
+                        </Text>
+                      </Group>
+                    </Group>
+
+                    {/* Brilliant Reason */}
+                    {move.is_brilliant && move.brilliant_reason && (
+                      <Text size="sm" c="violet" mt="xs">
+                        ⭐ <strong>Brilliant!</strong> {move.brilliant_reason}
+                      </Text>
+                    )}
+
+                    {/* Missed Opportunity */}
+                    {move.is_missed && move.missed_opportunity && (
+                      <Text size="sm" c="pink" mt="xs">
+                        ⚠️ <strong>Missed:</strong> {move.missed_opportunity}
+                      </Text>
+                    )}
+
+                    {/* Tactical Features */}
+                    {(move.tactical_features.is_sacrifice || move.tactical_features.is_forcing) && (
+                      <Group gap="xs" mt="xs">
+                        {move.tactical_features.is_sacrifice && (
+                          <Badge size="xs" color="red" variant="dot">
+                            Sacrifice
+                          </Badge>
+                        )}
+                        {move.tactical_features.is_forcing && (
+                          <Badge size="xs" color="orange" variant="dot">
+                            Forcing
+                          </Badge>
+                        )}
+                        {move.tactical_features.is_quiet && (
+                          <Badge size="xs" color="blue" variant="dot">
+                            Quiet
+                          </Badge>
+                        )}
+                      </Group>
+                    )}
+
+                    {/* Best Move (if different) */}
+                    {move.best_move_san && move.best_move_san !== move.move_san && (
+                      <Text size="xs" c="dimmed" mt="xs">
+                        Best: {move.best_move_san}
+                      </Text>
+                    )}
+
+                    {/* Alternative Moves */}
+                    {move.alternative_moves && move.alternative_moves.length > 1 && (
+                      <Group gap="xs" mt="xs">
+                        <Text size="xs" fw={500} c="dimmed">Alternatives:</Text>
+                        {move.alternative_moves.slice(0, 3).map((alt, i) => (
+                          <Badge key={i} size="xs" variant="outline" color="gray">
+                            {alt.san} (EPL: {alt.epl.toFixed(3)})
+                          </Badge>
+                        ))}
+                      </Group>
+                    )}
+                  </Card>
+                ))}
+              </Stack>
             </Card>
           </>
         )}

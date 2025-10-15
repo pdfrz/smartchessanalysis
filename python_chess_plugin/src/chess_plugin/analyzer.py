@@ -60,7 +60,7 @@ class ConcurrentAnalyzer:
         self,
         position: Position,
         go_mode: GoMode,
-        multipv: int = 1,
+        multipv: int = 3,
         engine_names: list[str] | None = None,
     ) -> dict[str, list[AnalysisResult]]:
         """
@@ -69,7 +69,7 @@ class ConcurrentAnalyzer:
         Args:
             position: Chess position (FEN + moves)
             go_mode: Analysis time/depth limits
-            multipv: Number of principal variations to return
+            multipv: Number of principal variations to return (default: 3 for move classification)
             engine_names: List of engine names to use (default: all loaded engines)
 
         Returns:

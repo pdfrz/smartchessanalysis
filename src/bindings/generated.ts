@@ -435,10 +435,18 @@ export type FileMetadata = { last_modified: number }
  */
 export type GameAnalysisResponse = { 
 /**
- * The raw JSON response data as a string
- * This allows flexible handling of the response structure
+ * Status of the response ("success" or "error")
  */
-data: string }
+status: string; 
+/**
+ * The JSON response data as a string (to be parsed by frontend)
+ * Using string instead of Value because specta doesn't support serde_json::Value
+ */
+data?: string | null; 
+/**
+ * Error message if status is "error"
+ */
+error?: string | null }
 export type GameQueryJs = { options?: QueryOptions<GameSort> | null; player1?: number | null; player2?: number | null; tournament_id?: number | null; start_date?: string | null; end_date?: string | null; range1?: [number, number] | null; range2?: [number, number] | null; sides?: Sides | null; outcome?: string | null; position?: PositionQueryJs | null }
 export type GameSort = "id" | "date" | "whiteElo" | "blackElo" | "ply_count"
 export type GoMode = { t: "PlayersTime"; c: PlayersTime } | { t: "Depth"; c: number } | { t: "Time"; c: number } | { t: "Nodes"; c: number } | { t: "Infinite" }

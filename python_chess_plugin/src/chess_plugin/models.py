@@ -133,6 +133,11 @@ class AnalysisResult:
     time: int = 0  # Time spent analyzing (milliseconds)
     info_history: list[Any] = field(default_factory=list)  # History of UCI info lines (for logging)
 
+    # Extended fields for move classification
+    epl: float | None = None  # Expected Points Lost
+    is_best_move: bool = False  # Whether this is the engine's top move
+    alternative_epl: float | None = None  # EPL of alternative moves for comparison
+
     def to_dict(self) -> dict[str, Any]:
         """Serialize to dictionary for JSON-RPC."""
         return {

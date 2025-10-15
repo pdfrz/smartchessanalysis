@@ -224,9 +224,15 @@ pub struct PythonEngineConfig {
 /// Game analysis response from Python plugin
 #[derive(Serialize, Deserialize, Debug, Clone, specta::Type)]
 pub struct GameAnalysisResponse {
-    /// The raw JSON response data as a string
-    /// This allows flexible handling of the response structure
-    pub data: String,
+    /// Status of the response ("success" or "error")
+    pub status: String,
+    /// The JSON response data as a string (to be parsed by frontend)
+    /// Using string instead of Value because specta doesn't support serde_json::Value
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data: Option<String>,
+    /// Error message if status is "error"
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 /// Serializable wrapper for EngineOption since EngineOption has private fields
@@ -430,6 +436,9 @@ pub async fn analyze_game_python(
     let plugin_instance = plugin_lock.as_mut().unwrap();
 
     // Build request parameters
+    log::info!("analyze_game_python: PGN length = {} chars", pgn.len());
+    log::info!("analyze_game_python: PGN first 100 chars = {}", &pgn.chars().take(100).collect::<String>());
+
     let params = serde_json::json!({
         "pgn": pgn,
         "engines": engines,
@@ -446,8 +455,18 @@ pub async fn analyze_game_python(
     // Send request and get response
     let response = plugin_instance.send_request(&request).await?;
 
-    // Wrap the response in our struct
+    // Convert Value to JSON string for frontend parsing
+    let response_str = serde_json::to_string(&response)
+        .map_err(|e| Error::Io(std::io::Error::new(std::io::ErrorKind::Other, e)))?;
+
+    // Log the response for debugging
+    log::info!("analyze_game_python: Response received, size = {} bytes", response_str.len());
+    log::debug!("analyze_game_python: Response first 500 chars: {}", &response_str.chars().take(500).collect::<String>());
+
+    // Return the JSON response as a string (frontend will parse it)
     Ok(GameAnalysisResponse {
-        data: response.to_string(),
+        status: "success".to_string(),
+        data: Some(response_str),
+        error: None,
     })
 }
