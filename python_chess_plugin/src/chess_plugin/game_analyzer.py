@@ -28,6 +28,7 @@ from .move_classifier import (
     detect_brilliant_move,
     detect_missed_opportunity,
 )
+from .opening_book import is_theoretical_move
 
 logger = logging.getLogger(__name__)
 
@@ -138,6 +139,7 @@ class PlayerStatistics:
     accuracy: float
     best_count: int
     brilliant_count: int
+    great_count: int  # NEW: Chess.com "Très bon" category
     excellent_count: int
     good_count: int
     inaccuracy_count: int
@@ -149,13 +151,14 @@ class PlayerStatistics:
 
     def to_dict(self) -> dict[str, Any]:
         """Convert to dictionary."""
-        return {
+        result = {
             "total_epl": self.total_epl,
             "avg_epl": self.avg_epl,
             "acpl": self.acpl,
             "accuracy": self.accuracy,
             "best": self.best_count,
             "brilliant": self.brilliant_count,
+            "great": self.great_count,  # NEW: Chess.com "Très bon"
             "excellent": self.excellent_count,
             "good": self.good_count,
             "inaccuracies": self.inaccuracy_count,
@@ -165,6 +168,9 @@ class PlayerStatistics:
             "theoretical": self.theoretical_count,
             "total_moves": self.total_moves,
         }
+        # DEBUG: Log what we're about to serialize
+        logger.debug(f"PlayerStatistics.to_dict() returning: {result}")
+        return result
 
 
 @dataclass
@@ -190,9 +196,12 @@ class GameAnalysis:
     wdl_progression: list[tuple[int, int, int]] = field(default_factory=list)
     strategic_summary: str = ""
 
+    # Combined engine synthesis
+    engine_synthesis: str = ""
+
     def to_dict(self) -> dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
-        return {
+        result = {
             "headers": self.headers,
             "result": self.result,
             "moves": [move.to_dict() for move in self.moves],
@@ -202,7 +211,17 @@ class GameAnalysis:
             "critical_positions": self.critical_positions,
             "wdl_progression": [list(wdl) for wdl in self.wdl_progression],
             "strategic_summary": self.strategic_summary,
+            "engine_synthesis": self.engine_synthesis,
         }
+        # DEBUG: Log serialized JSON structure (first move + stats only)
+        logger.info(f"GameAnalysis.to_dict() - Returning {len(result['moves'])} moves")
+        logger.info(f"  white_stats keys: {list(result['white_stats'].keys())}")
+        logger.info(f"  black_stats keys: {list(result['black_stats'].keys())}")
+        logger.info(f"  Sample white_stats values: accuracy={result['white_stats'].get('accuracy')}, best={result['white_stats'].get('best')}, blunders={result['white_stats'].get('blunders')}")
+        logger.info(f"  Sample black_stats values: accuracy={result['black_stats'].get('accuracy')}, best={result['black_stats'].get('best')}, blunders={result['black_stats'].get('blunders')}")
+        if result['moves']:
+            logger.debug(f"  First move: {result['moves'][0]}")
+        return result
 
 
 class GameAnalyzer:
@@ -308,7 +327,7 @@ class GameAnalyzer:
     async def analyze_pgn(
         self,
         pgn_string: str,
-        mode: str = "balanced",
+        mode: str = "fast",
         include_leela: bool = True,
     ) -> GameAnalysis:
         """
@@ -355,13 +374,27 @@ class GameAnalyzer:
         moves = []
 
         logger.info("Extracting moves from mainline")
-        # Use mainline_moves() which returns Move objects directly
-        moves = list(game.mainline_moves())
+        # Extract moves from the actual game tree, not mainline_moves()
+        # This ensures we only get moves that were actually played
+        moves = []
+        node = game
+        while node.variations:
+            next_node = node.variation(0)
+            if next_node.move:
+                moves.append(next_node.move)
+            node = next_node
 
-        for i, move in enumerate(moves[:5]):  # Log first 5 moves for debugging
-            logger.debug(f"Extracted move {i+1}: {move.uci()}")
+        # Log ALL extracted moves to see what we got
+        logger.info(f"Extracted {len(moves)} moves from PGN game tree")
+        if len(moves) > 0:
+            logger.debug(f"First 5 moves: {[m.uci() for m in moves[:5]]}")
+            logger.debug(f"Last 5 moves: {[m.uci() for m in moves[-5:]]}")
 
-        logger.info(f"Extracted {len(moves)} moves from PGN")
+            # Calculate the last move number
+            last_move_idx = len(moves) - 1
+            last_move_number = (last_move_idx // 2) + 1
+            last_move_player = "white" if last_move_idx % 2 == 0 else "black"
+            logger.info(f"Last move: {last_move_number}. {moves[-1].uci()} ({last_move_player})")
 
         if not moves:
             # Provide detailed error message
@@ -390,7 +423,7 @@ class GameAnalyzer:
         headers: dict[str, str] | None = None,
         result: str = "*",
         starting_fen: str = chess.STARTING_FEN,
-        mode: str = "balanced",
+        mode: str = "fast",
         include_leela: bool = True,
     ) -> GameAnalysis:
         """
@@ -424,8 +457,23 @@ class GameAnalyzer:
         move_analyses = []
 
         for move_idx, move in enumerate(moves):
+            # Check if the game has already ended
+            if board.is_game_over():
+                logger.info(f"Game ended after move {move_idx}. Stopping analysis.")
+                logger.info(f"Game outcome: {board.outcome()}")
+                break
+
             move_number = (move_idx // 2) + 1
             player = "white" if board.turn == chess.WHITE else "black"
+            move_san = board.san(move)
+
+            logger.info(f"=== Analyzing move {move_idx + 1}/{len(moves)}: {move_number}. {move_san} ({player}) ===")
+
+            # Validate that the move is legal in the current position
+            if move not in board.legal_moves:
+                logger.warning(f"Move {move.uci()} is not legal in current position. Skipping remaining moves.")
+                logger.debug(f"Legal moves: {[m.uci() for m in board.legal_moves]}")
+                break
 
             try:
                 # Analyze the position before the move
@@ -443,22 +491,36 @@ class GameAnalyzer:
                 # Make the move
                 board.push(move)
 
-                logger.debug(f"Analyzed move {move_number} {player}: {move.uci()}")
+                logger.debug(f"Completed analysis for move {move_number} {player}: {move.uci()}")
+
+                # Check if this move ended the game
+                if board.is_game_over():
+                    logger.info(f"Game ended after move {move_number} ({player}). Final position: {board.outcome()}")
+                    break
 
             except Exception as e:
-                logger.error(f"Failed to analyze move {move_number}: {e}")
+                logger.error(f"Failed to analyze move {move_number}: {e}", exc_info=True)
                 # Continue with remaining moves
                 board.push(move)
 
+        logger.info(f"Move loop completed. Analyzed {len(move_analyses)} moves total.")
+        logger.info("Starting post-analysis processing...")
+
         # Calculate statistics
+        logger.info("Calculating player statistics...")
         white_moves = [m for m in move_analyses if m.player == "white"]
         black_moves = [m for m in move_analyses if m.player == "black"]
+        logger.debug(f"White played {len(white_moves)} moves, Black played {len(black_moves)} moves")
 
         white_stats = self._calculate_player_stats(white_moves)
+        logger.debug("White stats calculated")
         black_stats = self._calculate_player_stats(black_moves)
+        logger.info("Player statistics calculated successfully")
 
         # Detect turning points
+        logger.info(f"Detecting turning points from {len(move_analyses)} moves...")
         turning_points = self._detect_turning_points(move_analyses)
+        logger.info(f"Found {len(turning_points)} turning points")
 
         # Create game analysis
         game_analysis = GameAnalysis(
@@ -472,15 +534,75 @@ class GameAnalyzer:
 
         # Add strategic analysis if Leela was used
         if include_leela:
+            logger.info("Generating WDL progression...")
             game_analysis.wdl_progression = [
                 m.wdl_after for m in move_analyses if m.wdl_after is not None
             ]
+            logger.info(f"WDL progression complete: {len(game_analysis.wdl_progression)} positions")
+
+            logger.info("Generating strategic summary...")
             game_analysis.strategic_summary = self._generate_strategic_summary(
                 game_analysis
             )
+            logger.info("Strategic summary complete")
 
+            # Generate combined engine synthesis
+            logger.info("Generating engine synthesis...")
+            try:
+                game_analysis.engine_synthesis = self._generate_engine_synthesis(
+                    game_analysis
+                )
+                logger.info("Engine synthesis complete")
+            except Exception as e:
+                logger.error(f"Failed to generate engine synthesis: {e}", exc_info=True)
+                game_analysis.engine_synthesis = "Engine synthesis generation failed. See logs for details."
+
+        # === PRE-SERIALIZATION LOGGING ===
+        # Log complete statistics before serialization to verify correctness
         logger.info(
-            f"Game analysis complete: White ACPL={white_stats.acpl}, Black ACPL={black_stats.acpl}"
+            f"Game analysis complete: {len(move_analyses)} moves analyzed"
+        )
+        logger.info(
+            f"White statistics: "
+            f"accuracy={white_stats.accuracy:.2f}%, "
+            f"ACPL={white_stats.acpl:.2f}, "
+            f"total_EPL={white_stats.total_epl:.3f}, "
+            f"avg_EPL={white_stats.avg_epl:.3f}, "
+            f"moves={white_stats.total_moves}"
+        )
+        logger.info(
+            f"  White move counts: "
+            f"best={white_stats.best_count}, "
+            f"brilliant={white_stats.brilliant_count}, "
+            f"great={white_stats.great_count}, "
+            f"excellent={white_stats.excellent_count}, "
+            f"good={white_stats.good_count}, "
+            f"theoretical={white_stats.theoretical_count}, "
+            f"inaccuracies={white_stats.inaccuracy_count}, "
+            f"mistakes={white_stats.mistake_count}, "
+            f"blunders={white_stats.blunder_count}, "
+            f"missed={white_stats.missed_count}"
+        )
+        logger.info(
+            f"Black statistics: "
+            f"accuracy={black_stats.accuracy:.2f}%, "
+            f"ACPL={black_stats.acpl:.2f}, "
+            f"total_EPL={black_stats.total_epl:.3f}, "
+            f"avg_EPL={black_stats.avg_epl:.3f}, "
+            f"moves={black_stats.total_moves}"
+        )
+        logger.info(
+            f"  Black move counts: "
+            f"best={black_stats.best_count}, "
+            f"brilliant={black_stats.brilliant_count}, "
+            f"great={black_stats.great_count}, "
+            f"excellent={black_stats.excellent_count}, "
+            f"good={black_stats.good_count}, "
+            f"theoretical={black_stats.theoretical_count}, "
+            f"inaccuracies={black_stats.inaccuracy_count}, "
+            f"mistakes={black_stats.mistake_count}, "
+            f"blunders={black_stats.blunder_count}, "
+            f"missed={black_stats.missed_count}"
         )
 
         return game_analysis
@@ -497,26 +619,72 @@ class GameAnalyzer:
         """Analyze a single position and the move played with EPL-based classification."""
         import time
 
+        logger.info(f"  _analyze_position called for move {move_number} ({player})")
         start_time = time.time()
 
         fen_before = board.fen()
+        logger.info(f"  Position FEN: {fen_before}")
         side_to_move_is_white = board.turn == chess.WHITE
 
         # Check if move is forced (only legal move)
         legal_moves = list(board.legal_moves)
         is_forced = len(legal_moves) == 1
+        logger.info(f"  Legal moves: {len(legal_moves)}")
 
-        # Get Stockfish engine
+        # Get engines
+        logger.info(f"  Getting Stockfish engine...")
         stockfish = await self.engine_manager.get_engine(self.stockfish_name)
+        logger.info(f"  Stockfish engine retrieved")
 
-        # Analyze position before the move with MultiPV=3 for alternative moves
-        limit = chess.engine.Limit(depth=depth)
+        # Set up analysis limits
+        stockfish_limit = chess.engine.Limit(depth=depth)
         multipv = min(3, len(legal_moves))  # Don't request more PVs than legal moves
 
-        # Get MultiPV analysis
-        before_infos = await stockfish.analyse(
-            board, limit, multipv=multipv, info=chess.engine.INFO_ALL
-        )
+        # === CONCURRENT ENGINE ANALYSIS ===
+        # Run Stockfish and Leela analyses in parallel for the position BEFORE the move
+        if include_leela and self.leela_name:
+            try:
+                logger.debug(f"  Getting Leela engine...")
+                leela = await self.engine_manager.get_engine(self.leela_name)
+                logger.debug(f"  Leela engine retrieved successfully")
+
+                # Leela works better with node limits than depth limits
+                # Use nodes based on depth requested: ~10000 nodes per depth level
+                leela_nodes = max(50000, depth * 10000)
+                leela_limit = chess.engine.Limit(nodes=leela_nodes)
+
+                # Analyze position BEFORE move with BOTH engines concurrently
+                logger.info(f"  Running concurrent BEFORE analysis: Stockfish(depth={depth}) + Leela(nodes={leela_nodes})")
+                logger.info(f"  Position FEN: {board.fen()}")
+
+                before_analyses = await asyncio.gather(
+                    stockfish.analyse(board, stockfish_limit, multipv=multipv, info=chess.engine.INFO_ALL),
+                    leela.analyse(board, leela_limit, info=chess.engine.INFO_ALL),
+                    return_exceptions=True
+                )
+
+                logger.info(f"  Concurrent BEFORE analysis completed")
+
+                before_infos = before_analyses[0]
+                leela_before_info = before_analyses[1]
+
+                if isinstance(before_infos, Exception):
+                    logger.error(f"Stockfish analysis failed: {before_infos}", exc_info=True)
+                    raise before_infos
+                if isinstance(leela_before_info, Exception):
+                    logger.warning(f"Leela before analysis failed: {leela_before_info}", exc_info=True)
+                    leela_before_info = None
+            except Exception as e:
+                logger.error(f"Error in concurrent engine setup: {e}", exc_info=True)
+                # Fallback to Stockfish only
+                before_infos = await stockfish.analyse(board, stockfish_limit, multipv=multipv, info=chess.engine.INFO_ALL)
+                leela_before_info = None
+        else:
+            # Stockfish only
+            before_infos = await stockfish.analyse(
+                board, stockfish_limit, multipv=multipv, info=chess.engine.INFO_ALL
+            )
+            leela_before_info = None
 
         # Handle both single result and list of results
         if not isinstance(before_infos, list):
@@ -538,21 +706,69 @@ class GameAnalyzer:
         played_move_uci = move.uci()
         is_best_move = played_move_uci == best_move_uci
 
-        # Make the move temporarily to get eval after
+        # Make the move temporarily to get eval after with BOTH engines concurrently
         board.push(move)
-        after_info = await stockfish.analyse(
-            board, limit, info=chess.engine.INFO_ALL
-        )
-        eval_after = Score.from_chess_score(
-            after_info["score"], board.turn, wdl=after_info.get("wdl")
-        )
-        eval_after_cp = -(eval_after.value or 0)  # Flip perspective
         fen_after = board.fen()
+
+        # Check if the game ended with this move (checkmate, stalemate, etc.)
+        game_ended = board.is_game_over()
+
+        if game_ended:
+            logger.info(f"  Game ended after this move: {board.outcome()}")
+            # Don't analyze AFTER position for terminal positions
+            after_info = None
+            leela_after_info = None
+            # Use mate score for eval_after
+            if board.is_checkmate():
+                # Checkmate - assign extreme score from the moving player's perspective
+                eval_after = Score(mate=-1 if side_to_move_is_white else 1)
+            else:
+                # Stalemate or other draw
+                eval_after = Score(cp=0)
+            eval_after_cp = eval_after.value or 0
+        elif include_leela and self.leela_name and leela_before_info is not None:
+            # Run both engines concurrently for position AFTER move
+            logger.info(f"  Running concurrent AFTER analysis: Stockfish + Leela")
+
+            after_analyses = await asyncio.gather(
+                stockfish.analyse(board, stockfish_limit, info=chess.engine.INFO_ALL),
+                leela.analyse(board, leela_limit, info=chess.engine.INFO_ALL),
+                return_exceptions=True
+            )
+
+            logger.info(f"  Concurrent AFTER analysis completed")
+
+            after_info = after_analyses[0]
+            leela_after_info = after_analyses[1]
+
+            if isinstance(after_info, Exception):
+                logger.error(f"Stockfish after analysis failed: {after_info}", exc_info=True)
+                raise after_info
+            if isinstance(leela_after_info, Exception):
+                logger.warning(f"Leela after analysis failed: {leela_after_info}", exc_info=True)
+                leela_after_info = None
+        else:
+            # Stockfish only
+            after_info = await stockfish.analyse(
+                board, stockfish_limit, info=chess.engine.INFO_ALL
+            )
+            leela_after_info = None
+
+        # Only extract eval_after if we actually analyzed the AFTER position
+        if not game_ended:
+            eval_after = Score.from_chess_score(
+                after_info["score"], board.turn, wdl=after_info.get("wdl")
+            )
+            # Score.from_chess_score always normalizes to white's perspective via score.white()
+            # So eval_after.value is already in white's POV, no need to negate
+            eval_after_cp = eval_after.value or 0
 
         # Undo the move
         board.pop()
 
         # Calculate EPL (Expected Points Lost)
+        # Both eval_before_cp and eval_after_cp are from white's perspective
+        # The calculate_epl function handles perspective conversion based on side_to_move
         epl = calculate_epl(eval_before_cp, eval_after_cp, side_to_move_is_white)
 
         # Calculate centipawn loss for backward compatibility
@@ -606,11 +822,14 @@ class GameAnalyzer:
             alternative_moves.append((alt_uci, alt_san, alt_epl))
             alternative_moves_for_detection.append((alt_uci, alt_epl))
 
+        # Check if move is from opening theory
+        is_theoretical_move_flag = is_theoretical_move(fen_before, fen_after)
+
         # Classify move with EPL and tactical features
         classification, symbol = classify_move(
             epl=epl,
             is_forced=is_forced,
-            is_theoretical=False,  # TODO: Add opening book detection
+            is_theoretical=is_theoretical_move_flag,
             tactical_features=tactical_features,
             alternative_moves=alternative_moves_for_detection,
         )
@@ -633,43 +852,81 @@ class GameAnalyzer:
             )
             if is_missed and best_move_san:
                 missed_opportunity = f"Missed {best_move_san} (EPL: {missed_epl:.3f})"
+                # Override classification to MISSED
+                classification = MoveClassification.MISSED
+                symbol = MoveSymbol.DUBIOUS
 
-        # Get Leela analysis if requested
+        # === MOVE-BY-MOVE LOGGING ===
+        # Log move analysis details
+        move_san = board.san(move)
+        logger.info(
+            f"Move {move_number}. {move_san} ({player}): "
+            f"{classification.value} [{symbol.value if symbol.value else ''}], "
+            f"EPL={epl:.4f}"
+        )
+        logger.info(
+            f"  Evaluation: {eval_before_cp:+d}cp -> {eval_after_cp:+d}cp "
+            f"(swing: {abs(eval_after_cp - eval_before_cp)}cp)"
+        )
+
+        # Log special move features
+        if is_brilliant:
+            logger.info(f"  !! BRILLIANT MOVE{brilliant_reason}")
+        if is_missed:
+            logger.info(f"  ?! MISSED OPPORTUNITY: {missed_opportunity}")
+
+        # Log tactical features
+        if tactical_features.is_sacrifice:
+            logger.info(
+                f"  Tactical: SACRIFICE (material delta: {tactical_features.material_delta}cp)"
+            )
+        if tactical_features.is_forcing:
+            logger.info("  Tactical: FORCING move (check/capture)")
+        if tactical_features.is_quiet and epl < 0.02:
+            logger.info("  Tactical: QUIET but strong positional move")
+
+        # Log best move if different
+        if best_move_san and best_move_san != move_san:
+            logger.debug(f"  Best was: {best_move_san}")
+
+        # Log EPL calculation details for debugging (at debug level)
+        logger.debug(
+            f"  EPL calculation: eval_before={eval_before_cp}cp, "
+            f"eval_after={eval_after_cp}cp, "
+            f"side_to_move_is_white={side_to_move_is_white}, "
+            f"epl={epl:.4f}"
+        )
+
+        # Extract Leela evaluation and WDL data from concurrent analysis
+        logger.info(f"  Extracting Leela data for move {move_number}...")
         leela_eval = None
         wdl_before = None
         wdl_after = None
 
-        if include_leela and self.leela_name:
+        if leela_before_info is not None:
             try:
-                leela = await self.engine_manager.get_engine(self.leela_name)
-                # Use lower depth for Leela (neural network, slower)
-                # Depth 10-13 is sufficient for positional eval
-                leela_depth = max(10, depth - 8)
-                leela_info = await leela.analyse(
-                    board, chess.engine.Limit(depth=leela_depth), info=chess.engine.INFO_ALL
-                )
+                # Extract Leela evaluation BEFORE move
                 leela_eval = Score.from_chess_score(
-                    leela_info["score"], board.turn, wdl=leela_info.get("wdl")
+                    leela_before_info["score"], board.turn, wdl=leela_before_info.get("wdl")
                 )
-                if "wdl" in leela_info:
-                    wdl_obj = leela_info["wdl"]
+                if "wdl" in leela_before_info:
+                    wdl_obj = leela_before_info["wdl"]
                     wdl_before = (wdl_obj.wins, wdl_obj.draws, wdl_obj.losses)
+                    logger.debug(f"  Leela WDL before: W={wdl_before[0]}, D={wdl_before[1]}, L={wdl_before[2]}")
 
-                    # Get WDL after move
-                    board.push(move)
-                    leela_after_info = await leela.analyse(
-                        board, chess.engine.Limit(depth=leela_depth), info=chess.engine.INFO_ALL
-                    )
-                    if "wdl" in leela_after_info:
-                        wdl_obj_after = leela_after_info["wdl"]
-                        wdl_after = (wdl_obj_after.wins, wdl_obj_after.draws, wdl_obj_after.losses)
-                    board.pop()
+                # Extract WDL AFTER move (if available)
+                if leela_after_info is not None and "wdl" in leela_after_info:
+                    wdl_obj_after = leela_after_info["wdl"]
+                    wdl_after = (wdl_obj_after.wins, wdl_obj_after.draws, wdl_obj_after.losses)
+                    logger.debug(f"  Leela WDL after: W={wdl_after[0]}, D={wdl_after[1]}, L={wdl_after[2]}")
             except Exception as e:
-                logger.warning(f"Leela analysis failed for move {move_number}: {e}")
+                logger.warning(f"Failed to extract Leela data for move {move_number}: {e}")
 
         time_spent = int((time.time() - start_time) * 1000)
 
-        return MoveAnalysis(
+        logger.debug(f"Creating MoveAnalysis object for move {move_number} ({player})...")
+
+        result = MoveAnalysis(
             move_number=move_number,
             player=player,
             move_san=board.san(move),
@@ -697,11 +954,14 @@ class GameAnalyzer:
             analysis_depth=depth,
             time_spent_ms=time_spent,
             is_forced=is_forced,
-            is_theoretical=False,
+            is_theoretical=is_theoretical_move_flag,
             leela_eval=leela_eval,
             wdl_before=wdl_before,
             wdl_after=wdl_after,
         )
+
+        logger.debug(f"MoveAnalysis object created successfully for move {move_number} ({player}), returning...")
+        return result
 
     def _calculate_cp_loss(
         self, eval_before: Score, eval_after: Score, player: str
@@ -772,6 +1032,7 @@ class GameAnalyzer:
                 accuracy=100.0,
                 best_count=0,
                 brilliant_count=0,
+                great_count=0,
                 excellent_count=0,
                 good_count=0,
                 inaccuracy_count=0,
@@ -794,6 +1055,7 @@ class GameAnalyzer:
             accuracy=stats_dict["accuracy"],
             best_count=stats_dict["best_count"],
             brilliant_count=stats_dict["brilliant_count"],
+            great_count=stats_dict["great_count"],
             excellent_count=stats_dict["excellent_count"],
             good_count=stats_dict["good_count"],
             inaccuracy_count=stats_dict["inaccuracy_count"],
@@ -854,39 +1116,377 @@ class GameAnalyzer:
         return depth_map.get(mode, 18)
 
     def _generate_strategic_summary(self, analysis: GameAnalysis) -> str:
-        """Generate strategic summary from game analysis."""
-        # Simple summary for now
+        """
+        Generate comprehensive strategic summary from game analysis.
+
+        Includes:
+        - Overall accuracy comparison
+        - Game phase analysis (opening/middlegame/endgame)
+        - Tactical highlights (blunders, brilliant moves, missed opportunities)
+        - Critical turning points
+        - Strategic trends (evaluation progression, WDL if available)
+        """
         white_name = analysis.headers.get("White", "White")
         black_name = analysis.headers.get("Black", "Black")
-
         summary_parts = []
 
-        # Overall performance
-        if analysis.white_stats.accuracy > analysis.black_stats.accuracy:
+        # === OVERALL PERFORMANCE ===
+        # Determine game outcome
+        result = analysis.result
+        white_won = result == "1-0"
+        black_won = result == "0-1"
+        draw = result == "1/2-1/2"
+
+        accuracy_diff = abs(analysis.white_stats.accuracy - analysis.black_stats.accuracy)
+        white_more_accurate = analysis.white_stats.accuracy > analysis.black_stats.accuracy
+
+        # Performance summary with context of actual result
+        if accuracy_diff > 10:
+            if white_more_accurate:
+                summary_parts.append(
+                    f"{white_name} played significantly more accurately "
+                    f"({analysis.white_stats.accuracy:.1f}% vs {analysis.black_stats.accuracy:.1f}%)"
+                )
+                if white_won:
+                    summary_parts.append(" and converted the advantage into victory. ")
+                elif black_won:
+                    summary_parts.append(" but still lost the game, suggesting critical mistakes at key moments. ")
+                elif draw:
+                    summary_parts.append(" but the game ended in a draw. ")
+                else:
+                    summary_parts.append(". ")
+            else:
+                summary_parts.append(
+                    f"{black_name} played significantly more accurately "
+                    f"({analysis.black_stats.accuracy:.1f}% vs {analysis.white_stats.accuracy:.1f}%)"
+                )
+                if black_won:
+                    summary_parts.append(" and converted the advantage into victory. ")
+                elif white_won:
+                    summary_parts.append(" but still lost the game, suggesting critical mistakes at key moments. ")
+                elif draw:
+                    summary_parts.append(" but the game ended in a draw. ")
+                else:
+                    summary_parts.append(". ")
+        elif accuracy_diff > 5:
+            better_player = white_name if white_more_accurate else black_name
             summary_parts.append(
-                f"{white_name} played more accurately ({analysis.white_stats.accuracy:.1f}% vs {analysis.black_stats.accuracy:.1f}%)."
-            )
-        elif analysis.black_stats.accuracy > analysis.white_stats.accuracy:
-            summary_parts.append(
-                f"{black_name} played more accurately ({analysis.black_stats.accuracy:.1f}% vs {analysis.white_stats.accuracy:.1f}%)."
+                f"{better_player} had a slight accuracy edge "
+                f"({white_name}: {analysis.white_stats.accuracy:.1f}%, "
+                f"{black_name}: {analysis.black_stats.accuracy:.1f}%). "
             )
         else:
-            summary_parts.append("Both players showed similar accuracy.")
-
-        # Blunders
-        if analysis.white_stats.blunder_count > 0:
             summary_parts.append(
-                f"{white_name} committed {analysis.white_stats.blunder_count} blunder(s)."
-            )
-        if analysis.black_stats.blunder_count > 0:
-            summary_parts.append(
-                f"{black_name} committed {analysis.black_stats.blunder_count} blunder(s)."
+                f"Both players showed similar accuracy "
+                f"({white_name}: {analysis.white_stats.accuracy:.1f}%, "
+                f"{black_name}: {analysis.black_stats.accuracy:.1f}%). "
             )
 
-        # Turning points
+        # === GAME PHASE ANALYSIS ===
+        total_moves = len(analysis.moves)
+        opening_end = min(12, total_moves // 3)
+        endgame_start = max(opening_end + 1, int(total_moves * 0.7))
+
+        opening_moves = [m for m in analysis.moves if m.move_number <= opening_end]
+        middlegame_moves = [m for m in analysis.moves if opening_end < m.move_number <= endgame_start]
+        endgame_moves = [m for m in analysis.moves if m.move_number > endgame_start]
+
+        # Analyze opening quality
+        if opening_moves:
+            opening_blunders = sum(1 for m in opening_moves if m.classification.value == "blunder")
+            if opening_blunders == 0:
+                summary_parts.append("The opening was played solidly by both sides. ")
+            else:
+                summary_parts.append(f"The opening saw {opening_blunders} blunder(s), leading to an early advantage. ")
+
+        # Analyze middlegame
+        if middlegame_moves:
+            mg_mistakes = sum(1 for m in middlegame_moves if m.classification.value in ["mistake", "blunder"])
+            mg_brilliants = sum(1 for m in middlegame_moves if m.is_brilliant)
+            if mg_brilliants > 0:
+                summary_parts.append(f"The middlegame featured {mg_brilliants} brilliant move(s), showcasing tactical prowess. ")
+            elif mg_mistakes > 3:
+                summary_parts.append("The middlegame was tactically complex with several inaccuracies. ")
+
+        # Analyze endgame
+        if endgame_moves:
+            eg_accuracy = sum(1 for m in endgame_moves if m.classification.value in ["best", "excellent", "good"]) / len(endgame_moves) * 100
+            if eg_accuracy > 80:
+                summary_parts.append("The endgame was handled with good technique. ")
+            elif eg_accuracy < 50:
+                summary_parts.append("The endgame saw several inaccuracies affecting the outcome. ")
+
+        # === TACTICAL HIGHLIGHTS ===
+        total_brilliants = analysis.white_stats.brilliant_count + analysis.black_stats.brilliant_count
+        total_blunders = analysis.white_stats.blunder_count + analysis.black_stats.blunder_count
+        total_missed = analysis.white_stats.missed_count + analysis.black_stats.missed_count
+
+        if total_brilliants > 0:
+            summary_parts.append(
+                f"The game featured {total_brilliants} brilliant move(s), "
+                f"demonstrating exceptional tactical or positional understanding. "
+            )
+
+        if total_blunders > 0:
+            white_blunders = analysis.white_stats.blunder_count
+            black_blunders = analysis.black_stats.blunder_count
+            if white_blunders > black_blunders:
+                summary_parts.append(
+                    f"{white_name} committed {white_blunders} blunder(s) compared to "
+                    f"{black_name}'s {black_blunders}, proving decisive. "
+                )
+            elif black_blunders > white_blunders:
+                summary_parts.append(
+                    f"{black_name} committed {black_blunders} blunder(s) compared to "
+                    f"{white_name}'s {white_blunders}, proving decisive. "
+                )
+            else:
+                summary_parts.append(f"Both sides committed {white_blunders} blunder(s) each. ")
+
+        if total_missed > 2:
+            summary_parts.append(
+                f"Both players missed {total_missed} significant tactical opportunity/opportunities. "
+            )
+
+        # === TURNING POINTS ===
         if analysis.turning_points:
-            summary_parts.append(
-                f"Critical turning points occurred at move(s): {', '.join(str(m) for m in analysis.turning_points[:3])}."
+            tp_moves = ", ".join(str(analysis.moves[tp].move_number) for tp in analysis.turning_points[:3] if tp < len(analysis.moves))
+            if tp_moves:
+                summary_parts.append(
+                    f"Critical turning points occurred at move(s) {tp_moves}, "
+                    f"where the evaluation swung dramatically. "
+                )
+
+        # === STRATEGIC TRENDS (WDL if available) ===
+        if analysis.wdl_progression and len(analysis.wdl_progression) > 5:
+            # Analyze first and last WDL to see trend
+            first_wdl = analysis.wdl_progression[0]
+            last_wdl = analysis.wdl_progression[-1]
+            # WDL format: (wins, draws, losses) from white's perspective
+            if first_wdl[0] > 600 and last_wdl[2] > 600:
+                summary_parts.append(
+                    f"{white_name} had a winning position early but eventually lost. "
+                )
+            elif first_wdl[2] > 600 and last_wdl[0] > 600:
+                summary_parts.append(
+                    f"{white_name} recovered from a losing position to achieve victory. "
+                )
+
+        return "".join(summary_parts) if summary_parts else "Game was evenly played with balanced performance from both sides."
+
+    def _generate_engine_synthesis(self, analysis: GameAnalysis) -> str:
+        """
+        Generate synthesis combining Stockfish tactical analysis with Leela strategic insights.
+
+        This combines:
+        - Stockfish: Tactical precision, concrete evaluation, forced sequences
+        - Leela: Strategic understanding, positional trends, long-term compensation
+
+        Returns:
+            Human-readable synthesis of both engines' perspectives
+        """
+        logger.info("Starting engine synthesis generation...")
+        synthesis_parts = []
+
+        # Extract moves with Leela data
+        logger.debug(f"Extracting moves with Leela data from {len(analysis.moves)} total moves...")
+        moves_with_leela = [m for m in analysis.moves if m.leela_eval is not None]
+        logger.info(f"Found {len(moves_with_leela)} moves with Leela data")
+
+        if not moves_with_leela:
+            logger.info("No Leela data found, returning Stockfish-only message")
+            return "Analysis performed with Stockfish only. Enable Leela for strategic insights."
+
+        synthesis_parts.append("=== ENGINE SYNTHESIS: STOCKFISH + LEELA ===\n\n")
+
+        # === EVALUATION AGREEMENT/DISAGREEMENT ===
+        logger.info("Analyzing engine agreement/disagreement...")
+        synthesis_parts.append("**Tactical vs Strategic Evaluation:**\n")
+
+        # Find positions where engines significantly disagree
+        disagreements = []
+        logger.debug(f"Checking {len(moves_with_leela)} moves for engine disagreements...")
+        for idx, move in enumerate(moves_with_leela):
+            if idx % 5 == 0:  # Log progress every 5 moves
+                logger.debug(f"  Processed {idx}/{len(moves_with_leela)} moves for disagreements")
+
+            sf_eval = move.eval_before.value or 0
+            leela_eval = move.leela_eval.value or 0
+            diff = abs(sf_eval - leela_eval)
+
+            if diff > 100:  # More than 1 pawn difference
+                disagreements.append((
+                    move.move_number,
+                    move.player,
+                    move.move_san,
+                    sf_eval,
+                    leela_eval,
+                    diff
+                ))
+
+        logger.info(f"Found {len(disagreements)} engine disagreements")
+
+        if disagreements:
+            synthesis_parts.append(
+                f"Engines disagreed significantly on {len(disagreements)} position(s):\n"
+            )
+            for move_num, player, san, sf, leela, diff in disagreements[:5]:  # Top 5
+                synthesis_parts.append(
+                    f"  - Move {move_num}. {san} ({player}): "
+                    f"Stockfish {sf:+d}cp vs Leela {leela:+d}cp (diff: {diff}cp)\n"
+                )
+                if diff > 200:
+                    synthesis_parts.append(
+                        f"    → Suggests tactical complications vs positional compensation\n"
+                    )
+        else:
+            synthesis_parts.append("Engines showed good agreement throughout the game.\n")
+
+        synthesis_parts.append("\n")
+
+        # === WDL INSIGHTS (Leela-specific) ===
+        logger.info("Analyzing WDL progression...")
+        if analysis.wdl_progression and len(analysis.wdl_progression) > 3:
+            logger.debug(f"WDL progression has {len(analysis.wdl_progression)} positions")
+            synthesis_parts.append("**Win Probability Trends (Leela):**\n")
+
+            start_wdl = analysis.wdl_progression[0]
+            mid_wdl = analysis.wdl_progression[len(analysis.wdl_progression) // 2]
+            end_wdl = analysis.wdl_progression[-1]
+
+            # Analyze opening WDL
+            if start_wdl[0] > 600:  # White winning
+                synthesis_parts.append("  - Opening: White had winning chances (Leela)\n")
+            elif start_wdl[2] > 600:  # Black winning
+                synthesis_parts.append("  - Opening: Black had winning chances (Leela)\n")
+            else:
+                synthesis_parts.append("  - Opening: Balanced position (Leela)\n")
+
+            # Analyze critical shifts
+            win_prob_shift = end_wdl[0] - start_wdl[0]  # White's perspective
+            if abs(win_prob_shift) > 300:
+                direction = "improved" if win_prob_shift > 0 else "deteriorated"
+                synthesis_parts.append(
+                    f"  - White's winning chances {direction} dramatically "
+                    f"({win_prob_shift:+d} permille shift)\n"
+                )
+
+            synthesis_parts.append("\n")
+            logger.info("WDL progression analysis complete")
+        else:
+            logger.info("Insufficient WDL data for progression analysis")
+
+        # === TACTICAL VS POSITIONAL PLAY ===
+        logger.info("Analyzing tactical vs positional character...")
+        synthesis_parts.append("**Tactical vs Positional Character:**\n")
+
+        # Count forcing vs quiet moves
+        logger.debug("Counting forcing and quiet moves...")
+        forcing_moves = sum(1 for m in analysis.moves if m.is_forcing)
+        quiet_moves = sum(1 for m in analysis.moves if m.is_quiet)
+        total_moves = len(analysis.moves)
+        logger.debug(f"Found {forcing_moves} forcing and {quiet_moves} quiet moves out of {total_moves} total")
+
+        forcing_pct = (forcing_moves / total_moves * 100) if total_moves > 0 else 0
+        quiet_pct = (quiet_moves / total_moves * 100) if total_moves > 0 else 0
+
+        if forcing_pct > 50:
+            synthesis_parts.append(
+                f"  - Highly tactical game ({forcing_pct:.0f}% forcing moves) "
+                f"- Stockfish's strength domain\n"
+            )
+        elif quiet_pct > 50:
+            synthesis_parts.append(
+                f"  - Positional/strategic game ({quiet_pct:.0f}% quiet moves) "
+                f"- Leela's strength domain\n"
+            )
+        else:
+            synthesis_parts.append(
+                "  - Balanced mix of tactical and positional play\n"
             )
 
-        return " ".join(summary_parts) if summary_parts else "Game was evenly played."
+        # Count sacrifices (positional compensation)
+        logger.debug("Counting sacrifices...")
+        sacrifices = sum(1 for m in analysis.moves if m.is_sacrifice)
+        logger.debug(f"Found {sacrifices} sacrifices")
+        if sacrifices > 0:
+            synthesis_parts.append(
+                f"  - {sacrifices} sacrifice(s) detected - "
+                f"Leela better evaluates long-term compensation\n"
+            )
+
+        synthesis_parts.append("\n")
+        logger.info("Tactical vs positional character analysis complete")
+
+        # === BRILLIANT MOVE INSIGHTS ===
+        logger.info("Analyzing brilliant moves...")
+        brilliant_moves = [m for m in analysis.moves if m.is_brilliant]
+        logger.debug(f"Found {len(brilliant_moves)} brilliant moves")
+        if brilliant_moves:
+            synthesis_parts.append(f"**Brilliant Moves ({len(brilliant_moves)} found):**\n")
+            for move in brilliant_moves:
+                synthesis_parts.append(
+                    f"  - Move {move.move_number}. {move.move_san} ({move.player}): "
+                    f"{move.brilliant_reason}\n"
+                )
+                # Add Leela's perspective if available
+                if move.leela_eval and move.wdl_before:
+                    synthesis_parts.append(
+                        f"    Leela WDL: W={move.wdl_before[0]}/1000, "
+                        f"D={move.wdl_before[1]}/1000, L={move.wdl_before[2]}/1000\n"
+                    )
+            synthesis_parts.append("\n")
+            logger.info("Brilliant move analysis complete")
+        else:
+            logger.info("No brilliant moves found")
+
+        # === CRITICAL MISTAKES ===
+        logger.info("Analyzing critical mistakes (blunders)...")
+        blunders = [m for m in analysis.moves if m.classification.value == "blunder"]
+        logger.debug(f"Found {len(blunders)} blunders")
+        if blunders:
+            synthesis_parts.append(f"**Critical Mistakes ({len(blunders)} blunders):**\n")
+            for move in blunders[:3]:  # Top 3 blunders
+                synthesis_parts.append(
+                    f"  - Move {move.move_number}. {move.move_san} ({move.player}): "
+                    f"EPL={move.epl:.3f}, Best was {move.best_move_san or 'unknown'}\n"
+                )
+                # Show evaluation swing from both engines
+                sf_swing = abs((move.eval_after.value or 0) - (move.eval_before.value or 0))
+                synthesis_parts.append(f"    Stockfish swing: {sf_swing}cp\n")
+
+                if move.leela_eval and move.wdl_after and move.wdl_before:
+                    win_prob_loss = move.wdl_before[0] - move.wdl_after[0]  # From white's POV
+                    synthesis_parts.append(
+                        f"    Leela win probability shift: {win_prob_loss:+d} permille\n"
+                    )
+            synthesis_parts.append("\n")
+            logger.info("Blunder analysis complete")
+        else:
+            logger.info("No blunders found")
+
+        # === FINAL VERDICT ===
+        logger.info("Generating final verdict...")
+        synthesis_parts.append("**Final Verdict:**\n")
+        synthesis_parts.append(
+            f"Stockfish (tactical): White ACPL={analysis.white_stats.acpl:.1f}, "
+            f"Black ACPL={analysis.black_stats.acpl:.1f}\n"
+        )
+
+        if analysis.wdl_progression:
+            final_wdl = analysis.wdl_progression[-1]
+            synthesis_parts.append(
+                f"Leela (strategic): Final position W/D/L = "
+                f"{final_wdl[0]}/{final_wdl[1]}/{final_wdl[2]} (permille)\n"
+            )
+
+        synthesis_parts.append(
+            "\nBoth engines provide complementary insights: Stockfish excels at tactical "
+            "precision and concrete calculation, while Leela offers superior strategic "
+            "understanding and long-term positional compensation evaluation."
+        )
+
+        logger.info("Engine synthesis generation complete - joining all parts...")
+        result = "".join(synthesis_parts)
+        logger.info(f"Final synthesis length: {len(result)} characters")
+        return result

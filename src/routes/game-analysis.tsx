@@ -189,7 +189,7 @@ function GameAnalysisPage() {
           path: values.leelaPath,
           name: "Leela Chess Zero",
           options: {
-            Backend: "cudnn",
+            Backend: "cuda-auto",  // Use cuda-auto instead of cudnn
             Threads: "2",
           },
         };
@@ -221,12 +221,48 @@ function GameAnalysisPage() {
       const dataString = result.data as any as string;
       const analysisData: GameAnalysisResult = JSON.parse(dataString);
 
-      console.log("Game analysis received:", {
-        moveCount: analysisData.moves?.length,
-        whiteAccuracy: analysisData.white_stats?.accuracy,
-        blackAccuracy: analysisData.black_stats?.accuracy,
-        sampleMove: analysisData.moves?.[0]
+      // === FRONTEND DEBUGGING LOGS ===
+      console.log("=== Game Analysis Response Received ===");
+      console.log("Full analysis data:", analysisData);
+      console.log("Move count:", analysisData.moves?.length);
+
+      console.log("White stats:", {
+        accuracy: analysisData.white_stats?.accuracy,
+        acpl: analysisData.white_stats?.acpl,
+        total_epl: analysisData.white_stats?.total_epl,
+        avg_epl: analysisData.white_stats?.avg_epl,
+        total_moves: analysisData.white_stats?.total_moves,
+        move_counts: {
+          best: analysisData.white_stats?.best,
+          brilliant: analysisData.white_stats?.brilliant,
+          excellent: analysisData.white_stats?.excellent,
+          good: analysisData.white_stats?.good,
+          inaccuracies: analysisData.white_stats?.inaccuracies,
+          mistakes: analysisData.white_stats?.mistakes,
+          blunders: analysisData.white_stats?.blunders,
+        }
       });
+
+      console.log("Black stats:", {
+        accuracy: analysisData.black_stats?.accuracy,
+        acpl: analysisData.black_stats?.acpl,
+        total_epl: analysisData.black_stats?.total_epl,
+        avg_epl: analysisData.black_stats?.avg_epl,
+        total_moves: analysisData.black_stats?.total_moves,
+        move_counts: {
+          best: analysisData.black_stats?.best,
+          brilliant: analysisData.black_stats?.brilliant,
+          excellent: analysisData.black_stats?.excellent,
+          good: analysisData.black_stats?.good,
+          inaccuracies: analysisData.black_stats?.inaccuracies,
+          mistakes: analysisData.black_stats?.mistakes,
+          blunders: analysisData.black_stats?.blunders,
+        }
+      });
+
+      console.log("First move sample:", analysisData.moves?.[0]);
+      console.log("Strategic summary:", analysisData.strategic_summary);
+      console.log("Turning points:", analysisData.turning_points);
 
       setProgress(100);
       setAnalysis(analysisData);

@@ -1,0 +1,49 @@
+DETAILED CALIBRATION RESULTS
+================================================================================
+
+
+MISTAKE MOVES:
+--------------------------------------------------------------------------------
+  Carlsen, Magnus vs Dubnevych, Maksym
+    Move 18. b5 (Black)
+    Eval: +65 -> +123 | EPL: 0.0518
+
+  Carlsen, Magnus vs Serban, Cristian-Stefan
+    Move 4. c4 (White)
+    Eval: -90 -> -165 | EPL: 0.0653
+
+  Carlsen, Magnus vs Ibarra Jerez, Jose Carlos
+    Move 1. h4 (White)
+    Eval: +40 -> -44 | EPL: 0.0771
+
+  Carlsen, Magnus vs Guest 1
+    Move 1. f6 (Black)
+    Eval: +36 -> +151 | EPL: 0.1024
+
+
+INACCURACY MOVES:
+--------------------------------------------------------------------------------
+  Carlsen, Magnus vs Shuvalov, Evgenij
+    Move 14. f5 (Black)
+    Eval: +6 -> +17 | EPL: 0.0101
+
+  Carlsen, Magnus vs Alvarez Calzadilla, Jose Avelino
+    Move 14. Nh5 (Black)
+    Eval: +33 -> +60 | EPL: 0.0247
+
+  Carlsen, Magnus vs Kryakvin, Dmitry
+    Move 4. Nh4 (White)
+    Eval: +31 -> +0 | EPL: 0.0285
+
+  Carlsen, Magnus vs Karimova, Guldona
+    Move 4. e6 (Black)
+    Eval: -18 -> +28 | EPL: 0.0423
+
+  Carlsen, Magnus vs Yoo, Christopher Woojin
+    Move 10. h6 (Black)
+    Eval: +16 -> +65 | EPL: 0.0448
+
+  Carlsen, Magnus vs Tikhonov, Viacheslav
+    Move 10. O-O (Black)
+    Eval: +51 -> +104 | EPL: 0.0477
+

@@ -157,11 +157,21 @@ function PythonAnalysisPage() {
           },
         };
 
+        // Add Leela for strategic analysis
+        gameEngines.leela = {
+          path: DEFAULT_LEELA_PATH,
+          name: "Leela Chess Zero",
+          options: {
+            Backend: "cuda-auto",  // Use cuda-auto instead of cudnn
+            Threads: "2",
+          },
+        };
+
         const result = await commands.analyzeGamePython(
           trimmed,
           gameEngines,
           "balanced",
-          false
+          true  // Changed to true - enable Leela by default
         );
 
         if (result.status === "error") {
@@ -186,17 +196,67 @@ function PythonAnalysisPage() {
             analysisData = JSON.parse(result.data);
           } else if (typeof result.data === 'object') {
             console.log("result.data is already an object");
-            analysisData = result.data;
+            // Check if it's the wrapper object {status: 'success', data: '...'}
+            if (result.data.status === 'success' && result.data.data) {
+              console.log("result.data is wrapper object, extracting nested data");
+              if (typeof result.data.data === 'string') {
+                console.log("Parsing nested result.data.data as JSON string");
+                analysisData = JSON.parse(result.data.data);
+              } else {
+                analysisData = result.data.data;
+              }
+            } else {
+              // Direct object
+              analysisData = result.data;
+            }
           } else {
             throw new Error(`Unexpected result.data type: ${typeof result.data}`);
           }
 
-          console.log("Parsed game analysis:", {
-            moveCount: analysisData.moves?.length,
-            whiteAccuracy: analysisData.white_stats?.accuracy,
-            blackAccuracy: analysisData.black_stats?.accuracy,
-            firstMove: analysisData.moves?.[0]
-          });
+          console.log("=== PARSED GAME ANALYSIS DATA ===");
+          console.log("Full analysisData object:", analysisData);
+          console.log("Object keys:", Object.keys(analysisData));
+          console.log("analysisData.moves:", analysisData.moves);
+          console.log("analysisData.moves type:", typeof analysisData.moves);
+          console.log("analysisData.moves is Array?:", Array.isArray(analysisData.moves));
+          console.log("analysisData.moves length:", analysisData.moves?.length);
+          console.log("analysisData.white_stats:", analysisData.white_stats);
+          console.log("analysisData.black_stats:", analysisData.black_stats);
+
+          if (analysisData.white_stats) {
+            console.log("White stats object keys:", Object.keys(analysisData.white_stats));
+            console.log("White stats details:", {
+              accuracy: analysisData.white_stats.accuracy,
+              acpl: analysisData.white_stats.acpl,
+              best: analysisData.white_stats.best,
+              brilliant: analysisData.white_stats.brilliant,
+              excellent: analysisData.white_stats.excellent,
+              blunders: analysisData.white_stats.blunders
+            });
+          } else {
+            console.error("white_stats is undefined or null!");
+          }
+
+          if (analysisData.black_stats) {
+            console.log("Black stats object keys:", Object.keys(analysisData.black_stats));
+            console.log("Black stats details:", {
+              accuracy: analysisData.black_stats.accuracy,
+              acpl: analysisData.black_stats.acpl,
+              best: analysisData.black_stats.best,
+              brilliant: analysisData.black_stats.brilliant,
+              excellent: analysisData.black_stats.excellent,
+              blunders: analysisData.black_stats.blunders
+            });
+          } else {
+            console.error("black_stats is undefined or null!");
+          }
+
+          if (analysisData.moves && analysisData.moves.length > 0) {
+            console.log("First move sample:", analysisData.moves[0]);
+            console.log("First move keys:", Object.keys(analysisData.moves[0]));
+          } else {
+            console.error("moves array is empty or undefined!");
+          }
 
           setGameAnalysis(analysisData);
         } catch (parseError) {
@@ -479,14 +539,26 @@ function PythonAnalysisPage() {
                 <Card padding="md" radius="sm" withBorder>
                   <Stack gap="xs">
                     <Text fw={600}>{gameAnalysis.headers?.White || "White"}</Text>
-                    <Badge size="lg" color="blue">{gameAnalysis.white_stats?.accuracy?.toFixed(1) || 0}% Accuracy</Badge>
-                    <Text size="sm" c="dimmed">ACPL: {gameAnalysis.white_stats?.acpl?.toFixed(1) || 0}</Text>
-                    <Text size="sm" c="dimmed">EPL: {gameAnalysis.white_stats?.avg_epl?.toFixed(3) || 0}</Text>
+                    <Badge size="lg" color="blue">
+                      {gameAnalysis.white_stats?.accuracy != null ? gameAnalysis.white_stats.accuracy.toFixed(1) : '0.0'}% Accuracy
+                    </Badge>
+                    <Text size="sm" c="dimmed">
+                      ACPL: {gameAnalysis.white_stats?.acpl != null ? gameAnalysis.white_stats.acpl.toFixed(1) : '0.0'}
+                    </Text>
+                    <Text size="sm" c="dimmed">
+                      EPL: {gameAnalysis.white_stats?.avg_epl != null ? gameAnalysis.white_stats.avg_epl.toFixed(3) : '0.000'}
+                    </Text>
                     <Group gap="xs">
-                      <Badge size="xs" color="violet">{gameAnalysis.white_stats?.brilliant || 0} Brilliant</Badge>
-                      <Badge size="xs" color="teal">{gameAnalysis.white_stats?.excellent || 0} Excellent</Badge>
-                      <Badge size="xs" color="yellow">{gameAnalysis.white_stats?.inaccuracies || 0} Inaccuracies</Badge>
-                      <Badge size="xs" color="red">{gameAnalysis.white_stats?.blunders || 0} Blunders</Badge>
+                      <Badge size="xs" color="blue">{gameAnalysis.white_stats?.best ?? 0} Best</Badge>
+                      <Badge size="xs" color="violet">{gameAnalysis.white_stats?.brilliant ?? 0} Brilliant</Badge>
+                      <Badge size="xs" color="indigo">{gameAnalysis.white_stats?.great ?? 0} Great</Badge>
+                      <Badge size="xs" color="teal">{gameAnalysis.white_stats?.excellent ?? 0} Excellent</Badge>
+                      <Badge size="xs" color="green">{gameAnalysis.white_stats?.good ?? 0} Good</Badge>
+                      <Badge size="xs" color="cyan">{gameAnalysis.white_stats?.theoretical ?? 0} Theoretical</Badge>
+                      <Badge size="xs" color="yellow">{gameAnalysis.white_stats?.inaccuracies ?? 0} Inaccuracies</Badge>
+                      <Badge size="xs" color="orange">{gameAnalysis.white_stats?.mistakes ?? 0} Mistakes</Badge>
+                      <Badge size="xs" color="red">{gameAnalysis.white_stats?.blunders ?? 0} Blunders</Badge>
+                      <Badge size="xs" color="pink">{gameAnalysis.white_stats?.missed ?? 0} Missed</Badge>
                     </Group>
                   </Stack>
                 </Card>
@@ -494,14 +566,26 @@ function PythonAnalysisPage() {
                 <Card padding="md" radius="sm" withBorder>
                   <Stack gap="xs">
                     <Text fw={600}>{gameAnalysis.headers?.Black || "Black"}</Text>
-                    <Badge size="lg" color="gray">{gameAnalysis.black_stats?.accuracy?.toFixed(1) || 0}% Accuracy</Badge>
-                    <Text size="sm" c="dimmed">ACPL: {gameAnalysis.black_stats?.acpl?.toFixed(1) || 0}</Text>
-                    <Text size="sm" c="dimmed">EPL: {gameAnalysis.black_stats?.avg_epl?.toFixed(3) || 0}</Text>
+                    <Badge size="lg" color="gray">
+                      {gameAnalysis.black_stats?.accuracy != null ? gameAnalysis.black_stats.accuracy.toFixed(1) : '0.0'}% Accuracy
+                    </Badge>
+                    <Text size="sm" c="dimmed">
+                      ACPL: {gameAnalysis.black_stats?.acpl != null ? gameAnalysis.black_stats.acpl.toFixed(1) : '0.0'}
+                    </Text>
+                    <Text size="sm" c="dimmed">
+                      EPL: {gameAnalysis.black_stats?.avg_epl != null ? gameAnalysis.black_stats.avg_epl.toFixed(3) : '0.000'}
+                    </Text>
                     <Group gap="xs">
-                      <Badge size="xs" color="violet">{gameAnalysis.black_stats?.brilliant || 0} Brilliant</Badge>
-                      <Badge size="xs" color="teal">{gameAnalysis.black_stats?.excellent || 0} Excellent</Badge>
-                      <Badge size="xs" color="yellow">{gameAnalysis.black_stats?.inaccuracies || 0} Inaccuracies</Badge>
-                      <Badge size="xs" color="red">{gameAnalysis.black_stats?.blunders || 0} Blunders</Badge>
+                      <Badge size="xs" color="blue">{gameAnalysis.black_stats?.best ?? 0} Best</Badge>
+                      <Badge size="xs" color="violet">{gameAnalysis.black_stats?.brilliant ?? 0} Brilliant</Badge>
+                      <Badge size="xs" color="indigo">{gameAnalysis.black_stats?.great ?? 0} Great</Badge>
+                      <Badge size="xs" color="teal">{gameAnalysis.black_stats?.excellent ?? 0} Excellent</Badge>
+                      <Badge size="xs" color="green">{gameAnalysis.black_stats?.good ?? 0} Good</Badge>
+                      <Badge size="xs" color="cyan">{gameAnalysis.black_stats?.theoretical ?? 0} Theoretical</Badge>
+                      <Badge size="xs" color="yellow">{gameAnalysis.black_stats?.inaccuracies ?? 0} Inaccuracies</Badge>
+                      <Badge size="xs" color="orange">{gameAnalysis.black_stats?.mistakes ?? 0} Mistakes</Badge>
+                      <Badge size="xs" color="red">{gameAnalysis.black_stats?.blunders ?? 0} Blunders</Badge>
+                      <Badge size="xs" color="pink">{gameAnalysis.black_stats?.missed ?? 0} Missed</Badge>
                     </Group>
                   </Stack>
                 </Card>
@@ -535,8 +619,22 @@ function PythonAnalysisPage() {
                 ))}
               </Stack>
 
+              {/* Engine Synthesis */}
+              {gameAnalysis.engine_synthesis && (
+                <>
+                  <Divider />
+                  <Title order={4}>Engine Synthesis: Stockfish + Leela</Title>
+                  <Card padding="md" radius="sm" withBorder style={{ backgroundColor: '#f8f9fa' }}>
+                    <Text size="sm" style={{ whiteSpace: 'pre-wrap', fontFamily: 'monospace' }}>
+                      {gameAnalysis.engine_synthesis}
+                    </Text>
+                  </Card>
+                </>
+              )}
+
               <Alert color="blue">
                 ✅ Complete game analysis with EPL-based move classification! Each move is analyzed and classified as Best, Brilliant, Excellent, Good, Inaccuracy, Mistake, or Blunder.
+                {gameAnalysis.engine_synthesis && " Both Stockfish and Leela engines worked concurrently to provide tactical and strategic insights."}
               </Alert>
             </Stack>
           </Card>

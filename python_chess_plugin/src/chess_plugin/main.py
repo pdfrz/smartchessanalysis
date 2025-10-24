@@ -27,6 +27,9 @@ logging.basicConfig(
     handlers=[logging.StreamHandler(sys.stderr)],
 )
 
+# Suppress verbose engine output warnings from python-chess
+logging.getLogger("chess.engine").setLevel(logging.ERROR)
+
 logger = logging.getLogger(__name__)
 
 
@@ -174,7 +177,7 @@ class ChessPluginService:
         logger.info(f"PGN last 150 chars: {pgn[-150:]}")
 
         engines_config = params.get("engines", {})
-        mode = params.get("mode", "balanced")
+        mode = params.get("mode", "fast")
         include_leela = params.get("include_leela", False)
 
         # Load engines if not already loaded
