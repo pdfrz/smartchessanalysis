@@ -21,14 +21,19 @@ from .models import AnalysisResult, GoMode, Position, Score
 from .move_classifier import (
     MoveClassification,
     MoveSymbol,
+    PositionType,
     TacticalFeatures,
     calculate_epl,
+    calculate_hybrid_epl,
     calculate_move_statistics,
     classify_move,
     detect_brilliant_move,
     detect_missed_opportunity,
+    detect_position_type,
 )
 from .opening_book import is_theoretical_move
+from .tactical_patterns import TacticalPatternDetector
+from .commentary_generator import CommentaryGenerator, GameCommentary
 
 logger = logging.getLogger(__name__)
 
@@ -76,6 +81,9 @@ class MoveAnalysis:
     material_delta: int = 0
     eval_swing: int = 0
 
+    # Tactical patterns detected
+    tactical_patterns: list[dict[str, str]] = field(default_factory=list)
+
     # Metadata
     analysis_depth: int = 0
     time_spent_ms: int = 0
@@ -119,6 +127,7 @@ class MoveAnalysis:
                 "material_delta": self.material_delta,
                 "eval_swing": self.eval_swing,
             },
+            "tactical_patterns": self.tactical_patterns,
             "analysis_depth": self.analysis_depth,
             "time_spent_ms": self.time_spent_ms,
             "is_forced": self.is_forced,
@@ -199,6 +208,9 @@ class GameAnalysis:
     # Combined engine synthesis
     engine_synthesis: str = ""
 
+    # Game commentary
+    key_moments: list[dict[str, Any]] = field(default_factory=list)
+
     def to_dict(self) -> dict[str, Any]:
         """Convert to dictionary for JSON serialization."""
         result = {
@@ -212,6 +224,7 @@ class GameAnalysis:
             "wdl_progression": [list(wdl) for wdl in self.wdl_progression],
             "strategic_summary": self.strategic_summary,
             "engine_synthesis": self.engine_synthesis,
+            "key_moments": self.key_moments,
         }
         # DEBUG: Log serialized JSON structure (first move + stats only)
         logger.info(f"GameAnalysis.to_dict() - Returning {len(result['moves'])} moves")
@@ -555,6 +568,27 @@ class GameAnalyzer:
                 logger.info("Engine synthesis complete")
             except Exception as e:
                 logger.error(f"Failed to generate engine synthesis: {e}", exc_info=True)
+
+            # Generate natural language commentary for key moments
+            logger.info("Generating game commentary...")
+            try:
+                commentary_gen = CommentaryGenerator()
+                commentaries = commentary_gen.generate_game_commentary(game_analysis.moves)
+                game_analysis.key_moments = [
+                    {
+                        "move_number": c.move_number,
+                        "player": c.player,
+                        "move_san": c.move_san,
+                        "type": c.commentary_type,
+                        "commentary": c.commentary,
+                        "importance": c.importance,
+                    }
+                    for c in commentaries
+                ]
+                logger.info(f"Generated {len(commentaries)} key moment commentaries")
+            except Exception as e:
+                logger.error(f"Failed to generate commentary: {e}", exc_info=True)
+                game_analysis.key_moments = []
                 game_analysis.engine_synthesis = "Engine synthesis generation failed. See logs for details."
 
         # === PRE-SERIALIZATION LOGGING ===
@@ -572,16 +606,16 @@ class GameAnalyzer:
         )
         logger.info(
             f"  White move counts: "
-            f"best={white_stats.best_count}, "
             f"brilliant={white_stats.brilliant_count}, "
             f"great={white_stats.great_count}, "
+            f"best={white_stats.best_count}, "
             f"excellent={white_stats.excellent_count}, "
             f"good={white_stats.good_count}, "
             f"theoretical={white_stats.theoretical_count}, "
             f"inaccuracies={white_stats.inaccuracy_count}, "
             f"mistakes={white_stats.mistake_count}, "
-            f"blunders={white_stats.blunder_count}, "
-            f"missed={white_stats.missed_count}"
+            f"missed={white_stats.missed_count}, "
+            f"blunders={white_stats.blunder_count}"
         )
         logger.info(
             f"Black statistics: "
@@ -593,16 +627,16 @@ class GameAnalyzer:
         )
         logger.info(
             f"  Black move counts: "
-            f"best={black_stats.best_count}, "
             f"brilliant={black_stats.brilliant_count}, "
             f"great={black_stats.great_count}, "
+            f"best={black_stats.best_count}, "
             f"excellent={black_stats.excellent_count}, "
             f"good={black_stats.good_count}, "
             f"theoretical={black_stats.theoretical_count}, "
             f"inaccuracies={black_stats.inaccuracy_count}, "
             f"mistakes={black_stats.mistake_count}, "
-            f"blunders={black_stats.blunder_count}, "
-            f"missed={black_stats.missed_count}"
+            f"missed={black_stats.missed_count}, "
+            f"blunders={black_stats.blunder_count}"
         )
 
         return game_analysis
@@ -766,10 +800,60 @@ class GameAnalyzer:
         # Undo the move
         board.pop()
 
-        # Calculate EPL (Expected Points Lost)
-        # Both eval_before_cp and eval_after_cp are from white's perspective
-        # The calculate_epl function handles perspective conversion based on side_to_move
-        epl = calculate_epl(eval_before_cp, eval_after_cp, side_to_move_is_white)
+        # Extract Leela WDL data BEFORE calculating EPL (needed for hybrid calculation)
+        logger.debug(f"  Extracting Leela WDL data for move {move_number}...")
+        wdl_before = None
+        wdl_after = None
+
+        if leela_before_info is not None:
+            try:
+                if "wdl" in leela_before_info:
+                    wdl_obj = leela_before_info["wdl"]
+                    wdl_before = (wdl_obj.wins, wdl_obj.draws, wdl_obj.losses)
+                    logger.debug(f"  Leela WDL before: W={wdl_before[0]}, D={wdl_before[1]}, L={wdl_before[2]}")
+
+                # Extract WDL AFTER move (if available)
+                if leela_after_info is not None and "wdl" in leela_after_info:
+                    wdl_obj_after = leela_after_info["wdl"]
+                    wdl_after = (wdl_obj_after.wins, wdl_obj_after.draws, wdl_obj_after.losses)
+                    logger.debug(f"  Leela WDL after: W={wdl_after[0]}, D={wdl_after[1]}, L={wdl_after[2]}")
+            except Exception as e:
+                logger.warning(f"Failed to extract Leela WDL for move {move_number}: {e}")
+                wdl_before = None
+                wdl_after = None
+
+        # Calculate material count for position type detection (excluding kings)
+        material_count = len(board.piece_map()) - 2  # Subtract 2 kings
+
+        # Detect position type for hybrid EPL weighting
+        position_type = detect_position_type(
+            eval_before_cp,
+            eval_after_cp,
+            is_check=board.is_check(),
+            is_capture=board.is_capture(move),
+            material_count=material_count,
+        )
+
+        # Calculate EPL (Expected Points Lost) using hybrid approach
+        # If Leela WDL data is available, use hybrid EPL combining both engines
+        # Otherwise, fall back to Stockfish-only EPL
+        epl = calculate_hybrid_epl(
+            stockfish_eval_before=eval_before_cp,
+            stockfish_eval_after=eval_after_cp,
+            side_to_move_is_white=side_to_move_is_white,
+            wdl_before=wdl_before,
+            wdl_after=wdl_after,
+            position_type=position_type,
+        )
+
+        # Log EPL calculation method
+        if wdl_before and wdl_after:
+            logger.debug(
+                f"  Hybrid EPL used: position_type={position_type.value}, "
+                f"epl={epl:.4f}"
+            )
+        else:
+            logger.debug(f"  Stockfish-only EPL used: epl={epl:.4f}")
 
         # Calculate centipawn loss for backward compatibility
         cp_loss = self._calculate_cp_loss(eval_before, eval_after, player)
@@ -885,6 +969,35 @@ class GameAnalyzer:
         if tactical_features.is_quiet and epl < 0.02:
             logger.info("  Tactical: QUIET but strong positional move")
 
+        # Detect tactical patterns (with error handling)
+        tactical_patterns_list = []
+        try:
+            logger.debug(f"  Detecting tactical patterns for move {move_number}...")
+            pattern_detector = TacticalPatternDetector(board)
+            detected_patterns = pattern_detector.detect_all_patterns(move)
+            tactical_patterns_list = [
+                {
+                    "type": pattern.pattern_type.value,
+                    "description": pattern.description,
+                    "piece_square": pattern.piece_square,
+                    "target_square": pattern.target_square,
+                    "value": pattern.value,
+                }
+                for pattern in detected_patterns
+            ]
+
+            if tactical_patterns_list:
+                logger.info(
+                    f"  Tactical patterns detected: {len(tactical_patterns_list)} pattern(s)"
+                )
+                for pattern in tactical_patterns_list:
+                    logger.debug(f"    - {pattern['description']} ({pattern['value']})")
+            else:
+                logger.debug("  No tactical patterns detected")
+        except Exception as e:
+            logger.error(f"  Failed to detect tactical patterns: {e}", exc_info=True)
+            tactical_patterns_list = []  # Continue analysis without patterns
+
         # Log best move if different
         if best_move_san and best_move_san != move_san:
             logger.debug(f"  Best was: {best_move_san}")
@@ -897,11 +1010,9 @@ class GameAnalyzer:
             f"epl={epl:.4f}"
         )
 
-        # Extract Leela evaluation and WDL data from concurrent analysis
-        logger.info(f"  Extracting Leela data for move {move_number}...")
+        # Extract Leela evaluation (WDL already extracted above for EPL calculation)
+        logger.debug(f"  Extracting Leela evaluation for move {move_number}...")
         leela_eval = None
-        wdl_before = None
-        wdl_after = None
 
         if leela_before_info is not None:
             try:
@@ -909,18 +1020,8 @@ class GameAnalyzer:
                 leela_eval = Score.from_chess_score(
                     leela_before_info["score"], board.turn, wdl=leela_before_info.get("wdl")
                 )
-                if "wdl" in leela_before_info:
-                    wdl_obj = leela_before_info["wdl"]
-                    wdl_before = (wdl_obj.wins, wdl_obj.draws, wdl_obj.losses)
-                    logger.debug(f"  Leela WDL before: W={wdl_before[0]}, D={wdl_before[1]}, L={wdl_before[2]}")
-
-                # Extract WDL AFTER move (if available)
-                if leela_after_info is not None and "wdl" in leela_after_info:
-                    wdl_obj_after = leela_after_info["wdl"]
-                    wdl_after = (wdl_obj_after.wins, wdl_obj_after.draws, wdl_obj_after.losses)
-                    logger.debug(f"  Leela WDL after: W={wdl_after[0]}, D={wdl_after[1]}, L={wdl_after[2]}")
             except Exception as e:
-                logger.warning(f"Failed to extract Leela data for move {move_number}: {e}")
+                logger.warning(f"Failed to extract Leela evaluation for move {move_number}: {e}")
 
         time_spent = int((time.time() - start_time) * 1000)
 
@@ -951,6 +1052,7 @@ class GameAnalyzer:
             is_quiet=is_quiet,
             material_delta=material_delta,
             eval_swing=eval_swing,
+            tactical_patterns=tactical_patterns_list,
             analysis_depth=depth,
             time_spent_ms=time_spent,
             is_forced=is_forced,

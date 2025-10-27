@@ -549,16 +549,16 @@ function PythonAnalysisPage() {
                       EPL: {gameAnalysis.white_stats?.avg_epl != null ? gameAnalysis.white_stats.avg_epl.toFixed(3) : '0.000'}
                     </Text>
                     <Group gap="xs">
-                      <Badge size="xs" color="blue">{gameAnalysis.white_stats?.best ?? 0} Best</Badge>
                       <Badge size="xs" color="violet">{gameAnalysis.white_stats?.brilliant ?? 0} Brilliant</Badge>
                       <Badge size="xs" color="indigo">{gameAnalysis.white_stats?.great ?? 0} Great</Badge>
+                      <Badge size="xs" color="blue">{gameAnalysis.white_stats?.best ?? 0} Best</Badge>
                       <Badge size="xs" color="teal">{gameAnalysis.white_stats?.excellent ?? 0} Excellent</Badge>
                       <Badge size="xs" color="green">{gameAnalysis.white_stats?.good ?? 0} Good</Badge>
                       <Badge size="xs" color="cyan">{gameAnalysis.white_stats?.theoretical ?? 0} Theoretical</Badge>
                       <Badge size="xs" color="yellow">{gameAnalysis.white_stats?.inaccuracies ?? 0} Inaccuracies</Badge>
                       <Badge size="xs" color="orange">{gameAnalysis.white_stats?.mistakes ?? 0} Mistakes</Badge>
-                      <Badge size="xs" color="red">{gameAnalysis.white_stats?.blunders ?? 0} Blunders</Badge>
                       <Badge size="xs" color="pink">{gameAnalysis.white_stats?.missed ?? 0} Missed</Badge>
+                      <Badge size="xs" color="red">{gameAnalysis.white_stats?.blunders ?? 0} Blunders</Badge>
                     </Group>
                   </Stack>
                 </Card>
@@ -576,16 +576,16 @@ function PythonAnalysisPage() {
                       EPL: {gameAnalysis.black_stats?.avg_epl != null ? gameAnalysis.black_stats.avg_epl.toFixed(3) : '0.000'}
                     </Text>
                     <Group gap="xs">
-                      <Badge size="xs" color="blue">{gameAnalysis.black_stats?.best ?? 0} Best</Badge>
                       <Badge size="xs" color="violet">{gameAnalysis.black_stats?.brilliant ?? 0} Brilliant</Badge>
                       <Badge size="xs" color="indigo">{gameAnalysis.black_stats?.great ?? 0} Great</Badge>
+                      <Badge size="xs" color="blue">{gameAnalysis.black_stats?.best ?? 0} Best</Badge>
                       <Badge size="xs" color="teal">{gameAnalysis.black_stats?.excellent ?? 0} Excellent</Badge>
                       <Badge size="xs" color="green">{gameAnalysis.black_stats?.good ?? 0} Good</Badge>
                       <Badge size="xs" color="cyan">{gameAnalysis.black_stats?.theoretical ?? 0} Theoretical</Badge>
                       <Badge size="xs" color="yellow">{gameAnalysis.black_stats?.inaccuracies ?? 0} Inaccuracies</Badge>
                       <Badge size="xs" color="orange">{gameAnalysis.black_stats?.mistakes ?? 0} Mistakes</Badge>
-                      <Badge size="xs" color="red">{gameAnalysis.black_stats?.blunders ?? 0} Blunders</Badge>
                       <Badge size="xs" color="pink">{gameAnalysis.black_stats?.missed ?? 0} Missed</Badge>
+                      <Badge size="xs" color="red">{gameAnalysis.black_stats?.blunders ?? 0} Blunders</Badge>
                     </Group>
                   </Stack>
                 </Card>

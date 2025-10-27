@@ -512,11 +512,14 @@ function GameAnalysisPage() {
                   </Group>
 
                   <Group gap="sm">
-                    <Badge color="blue" variant="light">
-                      {analysis.white_stats.best} Best
-                    </Badge>
                     <Badge color="violet" variant="light">
                       {analysis.white_stats.brilliant} Brilliant
+                    </Badge>
+                    <Badge color="indigo" variant="light">
+                      {analysis.white_stats.great} Great
+                    </Badge>
+                    <Badge color="blue" variant="light">
+                      {analysis.white_stats.best} Best
                     </Badge>
                     <Badge color="teal" variant="light">
                       {analysis.white_stats.excellent} Excellent
@@ -524,20 +527,23 @@ function GameAnalysisPage() {
                     <Badge color="green" variant="light">
                       {analysis.white_stats.good} Good
                     </Badge>
+                    <Badge color="cyan" variant="light">
+                      {analysis.white_stats.theoretical} Theoretical
+                    </Badge>
                     <Badge color="yellow" variant="light">
                       {analysis.white_stats.inaccuracies} Inaccuracies
                     </Badge>
                     <Badge color="orange" variant="light">
                       {analysis.white_stats.mistakes} Mistakes
                     </Badge>
-                    <Badge color="red" variant="light">
-                      {analysis.white_stats.blunders} Blunders
-                    </Badge>
                     {analysis.white_stats.missed > 0 && (
                       <Badge color="pink" variant="light">
                         {analysis.white_stats.missed} Missed
                       </Badge>
                     )}
+                    <Badge color="red" variant="light">
+                      {analysis.white_stats.blunders} Blunders
+                    </Badge>
                   </Group>
                 </div>
 
@@ -563,11 +569,14 @@ function GameAnalysisPage() {
                   </Group>
 
                   <Group gap="sm">
-                    <Badge color="blue" variant="light">
-                      {analysis.black_stats.best} Best
-                    </Badge>
                     <Badge color="violet" variant="light">
                       {analysis.black_stats.brilliant} Brilliant
+                    </Badge>
+                    <Badge color="indigo" variant="light">
+                      {analysis.black_stats.great} Great
+                    </Badge>
+                    <Badge color="blue" variant="light">
+                      {analysis.black_stats.best} Best
                     </Badge>
                     <Badge color="teal" variant="light">
                       {analysis.black_stats.excellent} Excellent
@@ -575,20 +584,23 @@ function GameAnalysisPage() {
                     <Badge color="green" variant="light">
                       {analysis.black_stats.good} Good
                     </Badge>
+                    <Badge color="cyan" variant="light">
+                      {analysis.black_stats.theoretical} Theoretical
+                    </Badge>
                     <Badge color="yellow" variant="light">
                       {analysis.black_stats.inaccuracies} Inaccuracies
                     </Badge>
                     <Badge color="orange" variant="light">
                       {analysis.black_stats.mistakes} Mistakes
                     </Badge>
-                    <Badge color="red" variant="light">
-                      {analysis.black_stats.blunders} Blunders
-                    </Badge>
                     {analysis.black_stats.missed > 0 && (
                       <Badge color="pink" variant="light">
                         {analysis.black_stats.missed} Missed
                       </Badge>
                     )}
+                    <Badge color="red" variant="light">
+                      {analysis.black_stats.blunders} Blunders
+                    </Badge>
                   </Group>
                 </div>
 
