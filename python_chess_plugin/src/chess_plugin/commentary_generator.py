@@ -7,12 +7,15 @@ explaining WHY moves are good or bad from a player's perspective.
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from .game_analyzer import MoveAnalysis
     from .move_classifier import MoveClassification
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -53,42 +56,57 @@ class CommentaryGenerator:
         Returns:
             List of GameCommentary objects (3-5 key moments)
         """
+        logger.debug(f"[COMMENTARY] Starting commentary generation for {len(moves)} moves")
         commentaries = []
 
         # 1. Identify brilliant moves
+        brilliant_count = sum(1 for m in moves if m.is_brilliant)
+        logger.debug(f"[COMMENTARY] Found {brilliant_count} brilliant moves")
         for move in moves:
             if move.is_brilliant:
+                logger.debug(f"[COMMENTARY] Generating brilliant commentary for move {move.move_number} {move.move_san}")
                 commentary = self._generate_brilliant_commentary(move)
                 commentaries.append(commentary)
 
         # 2. Identify critical mistakes (mistakes and blunders)
-        for move in moves:
-            if move.classification.name in ["MISTAKE", "BLUNDER"]:
-                commentary = self._generate_mistake_commentary(move)
-                commentaries.append(commentary)
+        mistakes = [m for m in moves if m.classification.name in ["MISTAKE", "BLUNDER"]]
+        logger.debug(f"[COMMENTARY] Found {len(mistakes)} mistakes/blunders")
+        for move in mistakes:
+            logger.debug(f"[COMMENTARY] Generating mistake commentary for move {move.move_number} {move.move_san}")
+            commentary = self._generate_mistake_commentary(move)
+            commentaries.append(commentary)
 
         # 3. Identify turning points (large eval swings)
         turning_points = self._identify_turning_points(moves)
+        logger.debug(f"[COMMENTARY] Found {len(turning_points)} turning points")
         for move in turning_points[:2]:  # Max 2 turning points
+            logger.debug(f"[COMMENTARY] Generating turning point commentary for move {move.move_number} {move.move_san}")
             commentary = self._generate_turning_point_commentary(move)
             commentaries.append(commentary)
 
         # 4. Identify tactical sequences (3+ forcing moves in a row)
         tactical_sequences = self._identify_tactical_sequences(moves)
+        logger.debug(f"[COMMENTARY] Found {len(tactical_sequences)} tactical sequences")
         for sequence in tactical_sequences[:1]:  # Max 1 tactical sequence
             commentary = self._generate_tactical_sequence_commentary(sequence)
             if commentary is not None:
+                logger.debug(f"[COMMENTARY] Generated tactical sequence commentary")
                 commentaries.append(commentary)
 
         # 5. Identify missed opportunities
         missed_moves = [m for m in moves if m.is_missed]
+        logger.debug(f"[COMMENTARY] Found {len(missed_moves)} missed opportunities")
         for move in missed_moves[:2]:  # Max 2 missed opportunities
+            logger.debug(f"[COMMENTARY] Generating missed opportunity commentary for move {move.move_number} {move.move_san}")
             commentary = self._generate_missed_opportunity_commentary(move)
             commentaries.append(commentary)
 
         # Sort by importance and limit to 3-5 key moments
+        logger.debug(f"[COMMENTARY] Total commentaries before sorting: {len(commentaries)}")
         commentaries.sort(key=lambda c: self._importance_score(c), reverse=True)
-        return commentaries[:5]
+        final_commentaries = commentaries[:5]
+        logger.info(f"[COMMENTARY] Generated {len(final_commentaries)} key moment commentaries")
+        return final_commentaries
 
     def _generate_brilliant_commentary(self, move: MoveAnalysis) -> GameCommentary:
         """Generate commentary for a brilliant move."""

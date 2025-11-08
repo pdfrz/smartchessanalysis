@@ -22,7 +22,7 @@ from .models import EngineConfig, GoMode, Position
 
 # Configure logging to stderr (stdout reserved for JSON-RPC)
 logging.basicConfig(
-    level=logging.INFO,
+    level=logging.DEBUG,
     format="[%(asctime)s] %(levelname)s [%(name)s] %(message)s",
     handlers=[logging.StreamHandler(sys.stderr)],
 )

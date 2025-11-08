@@ -7,6 +7,7 @@ for converting centipawn evaluations to win probabilities.
 
 from __future__ import annotations
 
+import logging
 import math
 from enum import Enum
 from typing import NamedTuple
@@ -15,6 +16,8 @@ try:
     import chess
 except ImportError:
     chess = None  # Allow module to load even without chess library
+
+logger = logging.getLogger(__name__)
 
 
 class MoveClassification(Enum):
@@ -313,14 +316,19 @@ def detect_brilliant_move(
     """
     # STRICT: Must be excellent or better (EPL < 0.002 ≈ 2.9cp loss with k=0.007)
     # Relaxed slightly from 0.0005 to catch rook sacrifices that hybrid EPL evaluates slightly higher
+    logger.debug(f"  [BRILLIANT CHECK] EPL={epl:.6f}, is_sacrifice={tactical_features.is_sacrifice}, material_delta={tactical_features.material_delta}, eval_swing={tactical_features.eval_swing}")
+
     if epl >= 0.002:
+        logger.debug(f"  [BRILLIANT CHECK] FAILED: EPL {epl:.6f} >= 0.002 (not excellent or better)")
         return False, ""
 
     # For sacrifices, be more lenient on EPL (hybrid EPL can penalize tactical sacrifices)
     # Allow EPL < 0.01 for major sacrifices
     if tactical_features.is_sacrifice and tactical_features.material_delta < -400:
         if epl >= 0.01:  # Allow up to 0.01 EPL for sacrifices
+            logger.debug(f"  [BRILLIANT CHECK] FAILED: Major sacrifice but EPL {epl:.6f} >= 0.01")
             return False, ""
+        logger.debug(f"  [BRILLIANT CHECK] PASSED: Major sacrifice with EPL {epl:.6f} < 0.01")
 
     # MANDATORY: Large eval swing OR significant sacrifice OR only winning move
     mandatory_criteria_met = False
@@ -328,18 +336,22 @@ def detect_brilliant_move(
     # Large eval swing (winning advantage gained)
     if tactical_features.eval_swing > 300:
         mandatory_criteria_met = True
+        logger.debug(f"  [BRILLIANT CHECK] Mandatory criterion met: eval_swing {tactical_features.eval_swing} > 300")
 
     # Significant sacrifice (rook or more)
     if tactical_features.is_sacrifice and tactical_features.material_delta < -400:
         mandatory_criteria_met = True
+        logger.debug(f"  [BRILLIANT CHECK] Mandatory criterion met: major sacrifice {tactical_features.material_delta}cp")
 
     # Only winning move
     if alternative_moves and len(alternative_moves) >= 2:
         best_alt_epl = alternative_moves[1][1] if len(alternative_moves) > 1 else 1.0
         if best_alt_epl > 0.30:  # Alternatives lose > 30% win probability (relaxed from 40%)
             mandatory_criteria_met = True
+            logger.debug(f"  [BRILLIANT CHECK] Mandatory criterion met: only winning move (best_alt_epl={best_alt_epl:.3f})")
 
     if not mandatory_criteria_met:
+        logger.debug(f"  [BRILLIANT CHECK] FAILED: No mandatory criterion met")
         return False, ""
 
     # Count exceptional characteristics (need at least 1 of 3 for sacrifices, 2 for others)
@@ -350,24 +362,34 @@ def detect_brilliant_move(
     if tactical_features.is_sacrifice and tactical_features.material_delta < -400:
         if tactical_features.eval_swing > 200:  # Must lead to advantage
             reasons.append("major sacrifice")
+            logger.debug(f"  [BRILLIANT CHECK] Criterion 1 met: major sacrifice with eval_swing {tactical_features.eval_swing} > 200")
+        else:
+            logger.debug(f"  [BRILLIANT CHECK] Criterion 1 NOT met: sacrifice but eval_swing {tactical_features.eval_swing} <= 200")
 
     # Criterion 2: Forced checkmate or huge eval swing
     if tactical_features.eval_swing > 800:
         reasons.append("decisive tactical blow")
+        logger.debug(f"  [BRILLIANT CHECK] Criterion 2 met: huge eval_swing {tactical_features.eval_swing} > 800")
 
     # Criterion 3: Only winning move (alternatives catastrophic >30% loss)
     if alternative_moves and len(alternative_moves) >= 2:
         best_alt_epl = alternative_moves[1][1] if len(alternative_moves) > 1 else 1.0
         if best_alt_epl > 0.30:
             reasons.append("only winning move")
+            logger.debug(f"  [BRILLIANT CHECK] Criterion 3 met: only winning move (best_alt_epl={best_alt_epl:.3f})")
 
     # Require at least ONE characteristic for major sacrifices, TWO for others
     if tactical_features.is_sacrifice and tactical_features.material_delta < -400:
         is_brilliant = len(reasons) >= 1  # Sacrifices are inherently spectacular
+        logger.debug(f"  [BRILLIANT CHECK] Major sacrifice: need 1 reason, have {len(reasons)} - is_brilliant={is_brilliant}")
     else:
         is_brilliant = len(reasons) >= 2  # Other moves need multiple criteria
+        logger.debug(f"  [BRILLIANT CHECK] Regular move: need 2 reasons, have {len(reasons)} - is_brilliant={is_brilliant}")
 
     reason = " - " + ", ".join(reasons) if reasons else ""
+
+    if is_brilliant:
+        logger.info(f"  ✨ BRILLIANT MOVE DETECTED: {reason}")
 
     return is_brilliant, reason
 
