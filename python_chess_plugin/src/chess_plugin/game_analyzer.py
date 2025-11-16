@@ -928,17 +928,21 @@ class GameAnalyzer:
             )
 
         # Detect Missed opportunity
+        # IMPORTANT: Do NOT override THEORETICAL or FORCED move classifications
+        # Theoretical moves should be classified as "theoretical" even if they're not
+        # the objectively best move according to the engine
         is_missed = False
         missed_opportunity = ""
-        if not is_best_move and epl > 0.15:
-            is_missed, missed_move_uci, missed_epl = detect_missed_opportunity(
-                played_move_uci, epl, alternative_moves_for_detection, threshold=0.15
-            )
-            if is_missed and best_move_san:
-                missed_opportunity = f"Missed {best_move_san} (EPL: {missed_epl:.3f})"
-                # Override classification to MISSED
-                classification = MoveClassification.MISSED
-                symbol = MoveSymbol.DUBIOUS
+        if classification not in (MoveClassification.THEORETICAL, MoveClassification.FORCED):
+            if not is_best_move and epl > 0.15:
+                is_missed, missed_move_uci, missed_epl = detect_missed_opportunity(
+                    played_move_uci, epl, alternative_moves_for_detection, threshold=0.15
+                )
+                if is_missed and best_move_san:
+                    missed_opportunity = f"Missed {best_move_san} (EPL: {missed_epl:.3f})"
+                    # Override classification to MISSED
+                    classification = MoveClassification.MISSED
+                    symbol = MoveSymbol.DUBIOUS
 
         # === MOVE-BY-MOVE LOGGING ===
         # Log move analysis details

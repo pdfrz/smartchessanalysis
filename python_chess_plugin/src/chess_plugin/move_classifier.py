@@ -548,28 +548,26 @@ def classify_move(
         return MoveClassification.EXCELLENT, MoveSymbol.GOOD
     elif epl <= 0.060:
         # Good moves: reasonable play, acceptable suboptimality
-        # With k=0.0070, 0.060 EPL ≈ 85.7cp loss - TIGHTENED from 0.065
+        # With k=0.0070, 0.060 EPL ≈ 85.7cp loss
         # Chess.com: 8-9 moves per game
-        # Our result: 9-3 (9 for white ✅, 3 for black too few)
         return MoveClassification.GOOD, MoveSymbol.NONE
-    elif epl <= 0.140:
+    elif epl <= 0.085:
         # Inaccuracy: noticeable suboptimal move
-        # With k=0.0070, 0.140 EPL ≈ 200cp loss - WIDENED from 0.125
-        # Chess.com: 9 for white, 3 for black
-        # Our previous: 4-3 (WHITE needs MORE inaccuracies!)
-        # Widening this threshold to catch borderline moves
+        # With k=0.0070, 0.085 EPL ≈ 121.4cp loss
+        # RECALIBRATED to match Chess.com standards (60-120cp range)
+        # Chess.com: ~3-9 inaccuracies per player per game
         return MoveClassification.INACCURACY, MoveSymbol.DUBIOUS
-    elif epl <= 0.25:
+    elif epl <= 0.140:
         # Mistake: clear error
-        # With k=0.0070, 0.25 EPL ≈ 357cp loss
-        # Chess.com: 4 mistakes per game
-        # Should be ~3-5% of moves
+        # With k=0.0070, 0.140 EPL ≈ 200cp loss
+        # RECALIBRATED to match Chess.com standards (100-250cp range)
+        # Chess.com: ~2-4 mistakes per player per game
         return MoveClassification.MISTAKE, MoveSymbol.MISTAKE
     else:
-        # Blunder: catastrophic error (EPL > 0.25)
-        # With k=0.0070, EPL > 0.25 ≈ >357cp loss (losing piece+)
-        # Chess.com: 0-1 blunders per game
-        # Should be 0-1% of moves
+        # Blunder: catastrophic error (EPL > 0.140)
+        # With k=0.0070, EPL > 0.140 ≈ >200cp loss (critical mistake)
+        # RECALIBRATED to match Chess.com standards (>250-300cp)
+        # Chess.com: 0-1 blunders per player per game
         return MoveClassification.BLUNDER, MoveSymbol.BLUNDER
 
 
@@ -757,32 +755,40 @@ def calculate_move_statistics(
     # For simpler calculation, we can use: accuracy ≈ 50 + 50 * (1 - tanh(ACPL/100))
     # OR the widely-accepted formula: accuracy ≈ 99.5 - 99.5 * tanh(ACPL/200)
     #
-    # Using a piecewise linear approximation for performance:
+    # Using a piecewise linear approximation calibrated to match Chess.com:
+    # RECALIBRATED (2025) - Adjusted to be ~5% less harsh to align with Chess.com
+    # Target accuracy values:
     # - ACPL 0: 99.5%
-    # - ACPL 10: 97.5%
-    # - ACPL 20: 93.5%
-    # - ACPL 50: 80%
-    # - ACPL 100: 60%
-    # - ACPL 200+: linear decay
+    # - ACPL 10: 98.0%
+    # - ACPL 20: 94.5%
+    # - ACPL 50: 82.5%
+    # - ACPL 100: 65.0%
+    # - ACPL 200: 35.0%
 
     if acpl < 10:
-        # High accuracy range: 99.5% at 0, declining to 97.5% at 10
-        accuracy = 99.5 - (acpl * 0.2)
+        # High accuracy range: 99.5% at 0, declining to 98.0% at 10
+        # Gentler slope: 0.15 per ACPL (was 0.2)
+        accuracy = 99.5 - (acpl * 0.15)
     elif acpl < 20:
-        # 97.5% at 10, declining to 93.5% at 20
-        accuracy = 97.5 - ((acpl - 10) * 0.4)
+        # 98.0% at 10, declining to 94.5% at 20
+        # Adjusted slope: 0.35 (was 0.4), baseline: 98.0 (was 97.5)
+        accuracy = 98.0 - ((acpl - 10) * 0.35)
     elif acpl < 50:
-        # 93.5% at 20, declining to 80% at 50
-        accuracy = 93.5 - ((acpl - 20) * 0.45)
+        # 94.5% at 20, declining to 82.5% at 50
+        # Adjusted slope: 0.40 (was 0.45), baseline: 94.5 (was 93.5)
+        accuracy = 94.5 - ((acpl - 20) * 0.40)
     elif acpl < 100:
-        # 80% at 50, declining to 60% at 100
-        accuracy = 80.0 - ((acpl - 50) * 0.4)
+        # 82.5% at 50, declining to 65.0% at 100
+        # Adjusted slope: 0.35 (was 0.4), baseline: 82.5 (was 80.0)
+        accuracy = 82.5 - ((acpl - 50) * 0.35)
     elif acpl < 200:
-        # 60% at 100, declining to 30% at 200
-        accuracy = 60.0 - ((acpl - 100) * 0.3)
+        # 65.0% at 100, declining to 35.0% at 200
+        # Adjusted slope: 0.30 (was 0.3), baseline: 65.0 (was 60.0)
+        accuracy = 65.0 - ((acpl - 100) * 0.30)
     else:
-        # Below 30% for ACPL > 200
-        accuracy = max(0.0, 30.0 - ((acpl - 200) * 0.15))
+        # Below 35% for ACPL > 200
+        # Adjusted baseline: 35.0 (was 30.0)
+        accuracy = max(0.0, 35.0 - ((acpl - 200) * 0.15))
 
     accuracy = max(0.0, min(100.0, accuracy))
 
